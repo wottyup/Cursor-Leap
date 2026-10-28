@@ -29,6 +29,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.Collections;
 
 public class CropActivity extends Activity {
     private Bitmap source;
@@ -156,6 +157,9 @@ public class CropActivity extends Activity {
         SelectionView() { super(CropActivity.this); }
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                setSystemGestureExclusionRects(Collections.singletonList(new Rect(0, 0, width, height)));
+            }
             float scale = Math.min(width / (float) source.getWidth(), height / (float) source.getHeight());
             float imageWidth = source.getWidth() * scale, imageHeight = source.getHeight() * scale;
             imageRect.set((width - imageWidth) / 2, (height - imageHeight) / 2,

@@ -6,6 +6,7 @@ import win32clipboard
 from collections import deque
 from hid_backend import HidBackend
 from clipboard_bridge import ClipboardBridge
+from video_frames import VideoFrames
 import tkinter as tk
 from tkinter import ttk, messagebox, colorchooser
 
@@ -65,6 +66,7 @@ class App:
         self.serial = None; self.port = None; self.keys = set(); self.last = None
         self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
         self.clipboard_bridge = None
+        self.video_frames = None
         self.volume_held = {}; self.volume_lock = threading.Lock()
         self.brightness_value = None
         self.drag_start = None
@@ -122,9 +124,8 @@ class App:
         ttk.Button(row, text='断开', command=self.disconnect).pack(side='left', padx=10)
         row = ttk.Frame(f); row.pack(fill='x', pady=3)
         ttk.Button(row, text='电脑文字 → 手机', command=self.copy_to_phone).pack(side='left')
-        ttk.Button(row, text='手机文字 → 电脑', command=self.copy_from_phone).pack(side='left', padx=10)
         ttk.Label(f, textvariable=self.status).pack(anchor='w')
-        ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 区域截图' + NL + 'Shift + 左键拖动：模拟手指滑动   |   Ctrl + Alt + Esc 返回电脑').pack(anchor='w', pady=12)
+        ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 电脑框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动   |   Ctrl + Alt + Esc 返回电脑').pack(anchor='w', pady=12)
         self.mouse_cb = HOOK(self.mouse); self.key_cb = HOOK(self.keyboard)
         module = c.windll.kernel32.GetModuleHandleW(None)
         self.module = module; self.hooks = []
@@ -233,14 +234,16 @@ class App:
     def send_style(self):
         self.send({'type': 'style', 'size': self.cursor_size.get(), 'color': self.cursor_color})
     def copy_to_phone(self):
-        if not self.overlay:
-            self.status.set('剪贴板同步需要手机端悬浮服务，请在手机 App 中开启悬浮指针'); return
+        if not self.clipboard_bridge or self.clipboard_bridge.closed:
+            self.status.set('手机剪贴板通道未连接'); return
         try: value = self.root.clipboard_get()
         except tk.TclError: value = ''
         if not value:
             self.status.set('电脑剪贴板没有文字'); return
-        self.send({'type': 'clipboard_set', 'value': value})
-        self.status.set('文字已送到手机 App；在手机 App 点击“把电脑文字放入手机剪贴板”')
+        try:
+            self.clipboard_bridge.set_clipboard(value)
+            self.status.set('文字已送到手机剪贴板')
+        except (OSError, ValueError) as error: self.status.set('发送文字失败：' + str(error))
     def copy_from_phone(self):
         if not self.overlay:
             self.status.set('剪贴板同步需要手机端悬浮服务，请在手机 App 中开启悬浮指针'); return
@@ -280,27 +283,6 @@ class App:
             except ValueError: brightness = None
             bundled = os.path.join(getattr(sys, '_MEIPASS', ''), 'adb.exe')
             hid = HidBackend(bundled if os.path.isfile(bundled) else 'adb', serial)
-            try:
-                started = self.adb('-s', serial, 'shell', 'am', 'startservice', '-n', 'com.phonebridge/.CursorService')
-                if started.returncode == 0 and 'Error:' not in started.stdout:
-                    forwarded = self.adb('-s', serial, 'forward', 'tcp:0', 'tcp:27184')
-                    if forwarded.returncode == 0:
-                        port = int(forwarded.stdout.strip())
-                        deadline = time.monotonic() + 2
-                        while True:
-                            try:
-                                overlay = socket.create_connection(('127.0.0.1', port), timeout=1)
-                                overlay.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                                break
-                            except OSError:
-                                if time.monotonic() >= deadline: raise
-                                time.sleep(0.1)
-            except Exception:
-                if overlay:
-                    overlay.close(); overlay = None
-                if port:
-                    self.adb('-s', serial, 'forward', '--remove', 'tcp:' + str(port))
-                    port = None
             if generation != self.generation or self.closing:
                 hid.close(); return
             self.post_ui(lambda: self.connected(generation, serial, width, height, hid, overlay, port, brightness))
@@ -327,6 +309,17 @@ class App:
         threading.Thread(target=self.sender, args=(hid, self.out, generation), daemon=True).start()
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         self.status.set('已连接，移动鼠标到所选电脑边缘')
+    def start_video_frames(self, adb, serial, generation):
+        video = VideoFrames(adb, serial)
+        try:
+            video.start()
+            self.post_ui(lambda: self.video_started(video, generation))
+        except Exception:
+            video.close()
+    def video_started(self, video, generation):
+        if generation != self.generation or not self.running:
+            threading.Thread(target=video.close, daemon=True).start(); return
+        self.video_frames = video
     def start_clipboard_bridge(self, adb, serial, generation):
         def received(value):
             self.post_ui(lambda: self.set_pc_clipboard(value) if generation == self.generation and self.running else None)
@@ -462,48 +455,96 @@ class App:
                 except OSError: pass
     def capture_region(self, serial, adb):
         try:
-            self.post_ui(lambda: self.status.set('正在准备区域截图，请稍候…'))
-            capture_start = time.perf_counter()
-            capture = subprocess.run([adb, '-s', serial, 'exec-out', 'screencap', '-p'], capture_output=True, timeout=15, creationflags=0x08000000)
+            self.post_ui(lambda: self.status.set('正在获取手机画面…'))
+            capture = subprocess.run([adb, '-s', serial, 'exec-out', 'screencap'], capture_output=True, timeout=15, creationflags=0x08000000)
             if capture.returncode: raise RuntimeError(capture.stderr.decode(errors='replace').strip() or '截图失败')
-            payload = capture.stdout
-            if not payload.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10])): raise RuntimeError('手机未返回有效 PNG 截图')
-            capture_elapsed = time.perf_counter() - capture_start
-            launch = subprocess.run([adb, '-s', serial, 'shell', 'am', 'start', '--activity-no-animation', '-n', 'com.phonebridge/.CropActivity'], capture_output=True, text=True, timeout=8, creationflags=0x08000000)
-            if launch.returncode or 'Error' in launch.stdout: raise RuntimeError((launch.stdout + launch.stderr).strip())
-            forward = subprocess.run([adb, '-s', serial, 'forward', 'tcp:0', 'tcp:27185'], capture_output=True, text=True, timeout=8, creationflags=0x08000000)
-            if forward.returncode: raise RuntimeError(forward.stderr.strip() or '无法连接截图界面')
-            port = int(forward.stdout.strip())
-            try:
-                deadline = time.monotonic() + 5
-                while True:
-                    try:
-                        with socket.create_connection(('127.0.0.1', port), timeout=2) as connection:
-                            connection.settimeout(15)
-                            connection.sendall(struct.pack('>I', len(payload)) + payload)
-                            if connection.recv(1) != b'\x01': raise ConnectionError('手机未确认收到截图')
-                            total_elapsed = time.perf_counter() - capture_start
-                            self.post_ui(lambda: self.status.set(f'区域截图已就绪（抓图 {capture_elapsed:.1f}s，总计 {total_elapsed:.1f}s）；拖动框选，Esc 取消'))
-                            connection.settimeout(300)
-                            if self.read_socket(connection, 1) == bytes([1]):
-                                bounds = struct.unpack('>iiii', self.read_socket(connection, 16))
-                                with Image.open(io.BytesIO(payload)) as source:
-                                    left, top, right, bottom = bounds
-                                    if not (0 <= left < right <= source.width and 0 <= top < bottom <= source.height):
-                                        raise ValueError('手机返回的截图区域无效')
-                                    with source.crop(bounds).convert('RGB') as cropped:
-                                        output = io.BytesIO(); cropped.save(output, 'BMP')
-                                        dib = output.getvalue()[14:]
-                                self.post_ui(lambda dib=dib: self.set_image_clipboard(dib))
-                        break
-                    except OSError:
-                        if time.monotonic() >= deadline: raise
-                        time.sleep(0.15)
-            finally:
-                subprocess.run([adb, '-s', serial, 'forward', '--remove', 'tcp:' + str(port)], capture_output=True, timeout=8, creationflags=0x08000000)
+            raw = capture.stdout
+            if len(raw) < 16: raise RuntimeError('手机未返回有效截图')
+            width, height, pixel_format, _ = struct.unpack_from('<IIII', raw)
+            if pixel_format != 1 or len(raw) != 16 + width * height * 4: raise RuntimeError('手机截图格式不受支持')
+            image = Image.frombytes('RGBA', (width, height), raw[16:]).convert('RGB')
+            self.post_ui(lambda: self.show_capture_selector(image))
         except Exception as error:
             message = str(error)
-            self.post_ui(lambda: self.status.set('区域截图失败：' + message))
+            self.post_ui(lambda: self.status.set('截图失败：' + message))
+    def show_capture_selector(self, image):
+        from PIL import ImageTk
+        if self.active: self.leave()
+        dialog = tk.Toplevel(self.root)
+        dialog.title('手机截图 - 拖动框选，Esc 取消')
+        dialog.configure(background='#202124')
+        dialog.attributes('-topmost', True)
+        config_path = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'PhoneBridge', 'settings.json')
+        config = {}
+        try:
+            with open(config_path, encoding='utf-8') as saved: config = json.load(saved)
+            if not isinstance(config, dict): config = {}
+        except (OSError, ValueError): pass
+        max_width, max_height = max(240, self.width - 100), max(240, self.height - 150)
+        scale = min(1.0, max_width / image.width, max_height / image.height)
+        default_width, default_height = max(200, round(image.width * scale)), max(200, round(image.height * scale))
+        try:
+            geometry = config.get('capture_window', {})
+            width = max(200, min(self.width, int(geometry.get('width', default_width))))
+            height = max(200, min(self.height, int(geometry.get('height', default_height))))
+            x, y = int(geometry.get('x', (self.width - width) // 2)), int(geometry.get('y', (self.height - height) // 2))
+            if x + width < 50 or y + height < 50 or x > dialog.winfo_screenwidth() - 50 or y > dialog.winfo_screenheight() - 50:
+                x, y = (self.width - width) // 2, (self.height - height) // 2
+        except (TypeError, ValueError, AttributeError):
+            width, height = default_width, default_height
+            x, y = (self.width - width) // 2, (self.height - height) // 2
+        dialog.geometry(f'{width}x{height}{x:+d}{y:+d}')
+        dialog.minsize(200, 200)
+        canvas = tk.Canvas(dialog, highlightthickness=0, cursor='crosshair', background='#202124')
+        canvas.pack(fill='both', expand=True)
+        image_item = canvas.create_image(0, 0, anchor='nw')
+        state = {'start': None, 'rect': None, 'photo': None, 'box': (0, 0, 1, 1), 'resize_job': None}
+        def redraw():
+            state['resize_job'] = None
+            cw, ch = canvas.winfo_width(), canvas.winfo_height()
+            factor = min(cw / image.width, ch / image.height)
+            dw, dh = max(1, round(image.width * factor)), max(1, round(image.height * factor))
+            ox, oy = (cw - dw) // 2, (ch - dh) // 2
+            display = image.resize((dw, dh), Image.Resampling.LANCZOS)
+            state['photo'] = ImageTk.PhotoImage(display, master=dialog)
+            state['box'] = (ox, oy, dw, dh)
+            canvas.coords(image_item, ox, oy); canvas.itemconfigure(image_item, image=state['photo'])
+            if state['rect']: canvas.delete(state['rect']); state['rect'] = None
+            state['start'] = None
+        def resized(event):
+            if state['resize_job']: dialog.after_cancel(state['resize_job'])
+            state['resize_job'] = dialog.after(40, redraw)
+        def close_dialog():
+            if state['resize_job']: dialog.after_cancel(state['resize_job'])
+            config['capture_window'] = {'width': dialog.winfo_width(), 'height': dialog.winfo_height(), 'x': dialog.winfo_x(), 'y': dialog.winfo_y()}
+            try:
+                os.makedirs(os.path.dirname(config_path), exist_ok=True)
+                with open(config_path, 'w', encoding='utf-8') as saved: json.dump(config, saved, ensure_ascii=False)
+            except OSError: self.status.set('无法保存截图窗口位置和大小')
+            dialog.destroy()
+        def down(event):
+            state['start'] = (event.x, event.y)
+            if state['rect']: canvas.delete(state['rect'])
+            state['rect'] = canvas.create_rectangle(event.x, event.y, event.x, event.y, outline='#ffcf36', width=2)
+        def move(event):
+            if state['start']:
+                x, y = state['start']; canvas.coords(state['rect'], x, y, event.x, event.y)
+        def up(event):
+            if not state['start']: return
+            x, y = state['start']
+            ox, oy, dw, dh = state['box']
+            left, right = sorted((max(0, min(dw, x - ox)), max(0, min(dw, event.x - ox))))
+            top, bottom = sorted((max(0, min(dh, y - oy)), max(0, min(dh, event.y - oy))))
+            if right - left < 3 or bottom - top < 3: return
+            bounds = (int(left * image.width / dw), int(top * image.height / dh), min(image.width, round(right * image.width / dw)), min(image.height, round(bottom * image.height / dh)))
+            with image.crop(bounds) as cropped:
+                output = io.BytesIO(); cropped.save(output, 'BMP'); self.set_image_clipboard(output.getvalue()[14:])
+            close_dialog()
+        canvas.bind('<ButtonPress-1>', down); canvas.bind('<B1-Motion>', move); canvas.bind('<ButtonRelease-1>', up)
+        canvas.bind('<Configure>', resized)
+        dialog.protocol('WM_DELETE_WINDOW', close_dialog)
+        dialog.bind('<Escape>', lambda event: close_dialog()); dialog.focus_force()
+        self.status.set('拖动窗口边框调整大小，移动窗口设置位置；拖动图片框选，Esc 取消')
     @staticmethod
     def read_socket(connection, length):
         data = bytearray()
@@ -521,7 +562,7 @@ class App:
             finally: win32clipboard.CloseClipboard()
             self.status.set('截图已复制到电脑剪贴板，可按 Ctrl+V 粘贴')
         except Exception as error:
-            self.status.set('截图已保存到手机，电脑剪贴板写入失败：' + str(error))
+            self.status.set('电脑剪贴板写入失败：' + str(error))
     def send(self, item):
         if self.running:
             try: self.out.put_nowait(item)
@@ -538,6 +579,9 @@ class App:
         self.status.set('已复制手机准备的文字到电脑')
     def disconnect(self):
         self.generation += 1; self.connecting = False
+        if self.video_frames:
+            video, self.video_frames = self.video_frames, None
+            threading.Thread(target=video.close, daemon=True).start()
         if self.clipboard_bridge:
             bridge, self.clipboard_bridge = self.clipboard_bridge, None
             threading.Thread(target=bridge.close, daemon=True).start()

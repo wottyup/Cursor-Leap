@@ -25,6 +25,12 @@ class ClipboardBridge:
         message = struct.pack('>BBQiiHHHII', 2, action, 0xfffffffffffffffe, x, y, width, height, pressure, 0, 0)
         with self.send_lock: self.sock.sendall(message)
 
+    def set_clipboard(self, text):
+        data = text.encode('utf-8')
+        if len(data) > 262139: raise ValueError('文字过长')
+        with self.send_lock:
+            self.sock.sendall(struct.pack('>BQB I', 9, 0, 0, len(data)) + data)
+
     def start(self):
         try:
             local = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), 'scrcpy-server-5.0.1.apk')

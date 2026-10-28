@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+*.apk
+dist/
+build/
+*.spec

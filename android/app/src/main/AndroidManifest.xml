@@ -9,7 +9,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".CropActivity" android:exported="true" android:theme="@style/CropTheme" android:screenOrientation="portrait" />
+        <activity android:name=".CropActivity" android:exported="true" android:taskAffinity="com.phonebridge.capture" android:excludeFromRecents="true" android:theme="@style/CropTheme" android:screenOrientation="portrait" />
         <activity android:name=".SharePreviewActivity" android:exported="false" android:excludeFromRecents="true" android:theme="@style/SharePreviewTheme" />
         <service android:name=".CursorService" android:exported="true" />
         <service android:name=".BridgeService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">

@@ -67,6 +67,9 @@ class App:
         self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
         self.clipboard_bridge = None
         self.video_frames = None
+        self.capture_lock = threading.Lock()
+        self.capture_token = None
+        self.capture_finished_at = 0
         self.volume_held = {}; self.volume_lock = threading.Lock()
         self.brightness_value = None
         self.drag_start = None
@@ -438,7 +441,7 @@ class App:
                     with self.volume_lock:
                         if self.volume_held.get(item['repeat_vk']) != item['token']: continue
                 if item['type'] == 'crop':
-                    self.capture_region(serial, adb)
+                    threading.Thread(target=self.capture_worker, args=(serial, adb, item['capture_token'], item['generation']), daemon=True).start()
                     continue
                 if item['type'] == 'touch_swipe':
                     x1, y1 = item['start']; x2, y2 = item['end']
@@ -453,98 +456,73 @@ class App:
             if shell and shell.poll() is None:
                 try: shell.terminate()
                 except OSError: pass
+    def capture_worker(self, serial, adb, token, generation):
+        try:
+            if generation != self.generation or not self.running: return
+            self.capture_region(serial, adb)
+        finally:
+            with self.capture_lock:
+                if self.capture_token is token:
+                    self.capture_token = None
+                    self.capture_finished_at = time.monotonic()
     def capture_region(self, serial, adb):
         try:
-            self.post_ui(lambda: self.status.set('正在获取手机画面…'))
-            capture = subprocess.run([adb, '-s', serial, 'exec-out', 'screencap'], capture_output=True, timeout=15, creationflags=0x08000000)
-            if capture.returncode: raise RuntimeError(capture.stderr.decode(errors='replace').strip() or '截图失败')
-            raw = capture.stdout
-            if len(raw) < 16: raise RuntimeError('手机未返回有效截图')
-            width, height, pixel_format, _ = struct.unpack_from('<IIII', raw)
-            if pixel_format != 1 or len(raw) != 16 + width * height * 4: raise RuntimeError('手机截图格式不受支持')
-            image = Image.frombytes('RGBA', (width, height), raw[16:]).convert('RGB')
-            self.post_ui(lambda: self.show_capture_selector(image))
+            self.post_ui(lambda: self.status.set('正在准备区域截图，请稍候…'))
+            capture_start = time.perf_counter()
+            if True:
+                capture = subprocess.run([adb, '-s', serial, 'exec-out', 'screencap'], capture_output=True, timeout=15, creationflags=0x08000000)
+                if capture.returncode: raise RuntimeError(capture.stderr.decode(errors='replace').strip() or '截图失败')
+                raw = capture.stdout
+                if len(raw) < 16: raise RuntimeError('手机未返回有效截图')
+                width, height, pixel_format, color_space = struct.unpack_from('<IIII', raw)
+                if pixel_format != 1 or len(raw) != 16 + width * height * 4:
+                    raise RuntimeError('手机截图格式不受支持')
+                with Image.frombytes('RGBA', (width, height), raw[16:]) as image:
+                    preview = image.convert('RGB')
+                    encoded = io.BytesIO()
+                    preview.save(encoded, format='JPEG', quality=95)
+                    preview.close()
+                    payload = encoded.getvalue()
+            capture_elapsed = time.perf_counter() - capture_start
+            import secrets
+            device_port = 30000 + secrets.randbelow(25000)
+            launch = subprocess.run([adb, '-s', serial, 'shell', 'am', 'start', '--activity-no-animation', '--activity-clear-task', '-n', 'com.phonebridge/.CropActivity', '--ei', 'port', str(device_port)], capture_output=True, text=True, timeout=8, creationflags=0x08000000)
+            if launch.returncode or 'Error' in launch.stdout: raise RuntimeError((launch.stdout + launch.stderr).strip())
+            forward = subprocess.run([adb, '-s', serial, 'forward', 'tcp:0', 'tcp:' + str(device_port)], capture_output=True, text=True, timeout=8, creationflags=0x08000000)
+            if forward.returncode: raise RuntimeError(forward.stderr.strip() or '无法连接截图界面')
+            port = int(forward.stdout.strip())
+            try:
+                deadline = time.monotonic() + 5
+                acknowledged = False
+                while True:
+                    try:
+                        with socket.create_connection(('127.0.0.1', port), timeout=2) as connection:
+                            connection.settimeout(15)
+                            connection.sendall(struct.pack('>I', len(payload)) + payload)
+                            if connection.recv(1) != b'\x01': raise ConnectionError('手机未确认收到截图')
+                            total_elapsed = time.perf_counter() - capture_start
+                            acknowledged = True
+                            self.post_ui(lambda: self.status.set(f'区域截图已就绪（抓图 {capture_elapsed:.1f}s，总计 {total_elapsed:.1f}s）；拖动框选，Esc 取消'))
+                            connection.settimeout(300)
+                            if self.read_socket(connection, 1) == bytes([1]):
+                                bounds = struct.unpack('>iiii', self.read_socket(connection, 16))
+                                with Image.open(io.BytesIO(payload)) as source:
+                                    left, top, right, bottom = bounds
+                                    if not (0 <= left < right <= source.width and 0 <= top < bottom <= source.height):
+                                        raise ValueError('手机返回的截图区域无效')
+                                    with source.crop(bounds).convert('RGB') as cropped:
+                                        output = io.BytesIO(); cropped.save(output, 'BMP')
+                                        dib = output.getvalue()[14:]
+                                self.post_ui(lambda dib=dib: self.set_image_clipboard(dib))
+                        break
+                    except OSError:
+                        if acknowledged or time.monotonic() >= deadline: raise
+                        time.sleep(0.15)
+            finally:
+                subprocess.run([adb, '-s', serial, 'forward', '--remove', 'tcp:' + str(port)], capture_output=True, timeout=8, creationflags=0x08000000)
         except Exception as error:
             message = str(error)
-            self.post_ui(lambda: self.status.set('截图失败：' + message))
-    def show_capture_selector(self, image):
-        from PIL import ImageTk
-        if self.active: self.leave()
-        dialog = tk.Toplevel(self.root)
-        dialog.title('手机截图 - 拖动框选，Esc 取消')
-        dialog.configure(background='#202124')
-        dialog.attributes('-topmost', True)
-        config_path = os.path.join(os.environ.get('APPDATA', os.path.expanduser('~')), 'PhoneBridge', 'settings.json')
-        config = {}
-        try:
-            with open(config_path, encoding='utf-8') as saved: config = json.load(saved)
-            if not isinstance(config, dict): config = {}
-        except (OSError, ValueError): pass
-        max_width, max_height = max(240, self.width - 100), max(240, self.height - 150)
-        scale = min(1.0, max_width / image.width, max_height / image.height)
-        default_width, default_height = max(200, round(image.width * scale)), max(200, round(image.height * scale))
-        try:
-            geometry = config.get('capture_window', {})
-            width = max(200, min(self.width, int(geometry.get('width', default_width))))
-            height = max(200, min(self.height, int(geometry.get('height', default_height))))
-            x, y = int(geometry.get('x', (self.width - width) // 2)), int(geometry.get('y', (self.height - height) // 2))
-            if x + width < 50 or y + height < 50 or x > dialog.winfo_screenwidth() - 50 or y > dialog.winfo_screenheight() - 50:
-                x, y = (self.width - width) // 2, (self.height - height) // 2
-        except (TypeError, ValueError, AttributeError):
-            width, height = default_width, default_height
-            x, y = (self.width - width) // 2, (self.height - height) // 2
-        dialog.geometry(f'{width}x{height}{x:+d}{y:+d}')
-        dialog.minsize(200, 200)
-        canvas = tk.Canvas(dialog, highlightthickness=0, cursor='crosshair', background='#202124')
-        canvas.pack(fill='both', expand=True)
-        image_item = canvas.create_image(0, 0, anchor='nw')
-        state = {'start': None, 'rect': None, 'photo': None, 'box': (0, 0, 1, 1), 'resize_job': None}
-        def redraw():
-            state['resize_job'] = None
-            cw, ch = canvas.winfo_width(), canvas.winfo_height()
-            factor = min(cw / image.width, ch / image.height)
-            dw, dh = max(1, round(image.width * factor)), max(1, round(image.height * factor))
-            ox, oy = (cw - dw) // 2, (ch - dh) // 2
-            display = image.resize((dw, dh), Image.Resampling.LANCZOS)
-            state['photo'] = ImageTk.PhotoImage(display, master=dialog)
-            state['box'] = (ox, oy, dw, dh)
-            canvas.coords(image_item, ox, oy); canvas.itemconfigure(image_item, image=state['photo'])
-            if state['rect']: canvas.delete(state['rect']); state['rect'] = None
-            state['start'] = None
-        def resized(event):
-            if state['resize_job']: dialog.after_cancel(state['resize_job'])
-            state['resize_job'] = dialog.after(40, redraw)
-        def close_dialog():
-            if state['resize_job']: dialog.after_cancel(state['resize_job'])
-            config['capture_window'] = {'width': dialog.winfo_width(), 'height': dialog.winfo_height(), 'x': dialog.winfo_x(), 'y': dialog.winfo_y()}
-            try:
-                os.makedirs(os.path.dirname(config_path), exist_ok=True)
-                with open(config_path, 'w', encoding='utf-8') as saved: json.dump(config, saved, ensure_ascii=False)
-            except OSError: self.status.set('无法保存截图窗口位置和大小')
-            dialog.destroy()
-        def down(event):
-            state['start'] = (event.x, event.y)
-            if state['rect']: canvas.delete(state['rect'])
-            state['rect'] = canvas.create_rectangle(event.x, event.y, event.x, event.y, outline='#ffcf36', width=2)
-        def move(event):
-            if state['start']:
-                x, y = state['start']; canvas.coords(state['rect'], x, y, event.x, event.y)
-        def up(event):
-            if not state['start']: return
-            x, y = state['start']
-            ox, oy, dw, dh = state['box']
-            left, right = sorted((max(0, min(dw, x - ox)), max(0, min(dw, event.x - ox))))
-            top, bottom = sorted((max(0, min(dh, y - oy)), max(0, min(dh, event.y - oy))))
-            if right - left < 3 or bottom - top < 3: return
-            bounds = (int(left * image.width / dw), int(top * image.height / dh), min(image.width, round(right * image.width / dw)), min(image.height, round(bottom * image.height / dh)))
-            with image.crop(bounds) as cropped:
-                output = io.BytesIO(); cropped.save(output, 'BMP'); self.set_image_clipboard(output.getvalue()[14:])
-            close_dialog()
-        canvas.bind('<ButtonPress-1>', down); canvas.bind('<B1-Motion>', move); canvas.bind('<ButtonRelease-1>', up)
-        canvas.bind('<Configure>', resized)
-        dialog.protocol('WM_DELETE_WINDOW', close_dialog)
-        dialog.bind('<Escape>', lambda event: close_dialog()); dialog.focus_force()
-        self.status.set('拖动窗口边框调整大小，移动窗口设置位置；拖动图片框选，Esc 取消')
+            self.post_ui(lambda: self.status.set('区域截图失败：' + message))
     @staticmethod
     def read_socket(connection, length):
         data = bytearray()
@@ -565,6 +543,11 @@ class App:
             self.status.set('电脑剪贴板写入失败：' + str(error))
     def send(self, item):
         if self.running:
+            if item.get('type') == 'crop':
+                with self.capture_lock:
+                    if self.capture_token is not None or time.monotonic() - self.capture_finished_at < 0.5: return
+                    self.capture_token = object()
+                    item = dict(item, capture_token=self.capture_token, generation=self.generation)
             try: self.out.put_nowait(item)
             except queue.Full: self.post_ui(lambda: self.lost(self.generation))
     def lost(self, generation=None):
@@ -579,6 +562,8 @@ class App:
         self.status.set('已复制手机准备的文字到电脑')
     def disconnect(self):
         self.generation += 1; self.connecting = False
+        with self.capture_lock:
+            self.capture_token = None
         if self.video_frames:
             video, self.video_frames = self.video_frames, None
             threading.Thread(target=video.close, daemon=True).start()

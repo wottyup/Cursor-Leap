@@ -47,7 +47,8 @@ public class CropActivity extends Activity {
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         new Thread(() -> {
-            try (ServerSocket server = new ServerSocket(27185, 1, InetAddress.getByName("127.0.0.1"))) {
+            int port = getIntent().getIntExtra("port", 27185);
+            try (ServerSocket server = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))) {
                 receiver = server;
                 long deadline = System.currentTimeMillis() + 15000;
                 while (!isFinishing() && System.currentTimeMillis() < deadline) {

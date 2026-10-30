@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>wotty-Cursor-Leap</AssemblyName>
     <ApplicationIcon>Assets/phone-bridge.ico</ApplicationIcon>
-    <Version>0.0.51</Version>
+    <Version>0.0.52</Version>
   </PropertyGroup>
 
   <ItemGroup>

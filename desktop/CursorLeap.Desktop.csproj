@@ -2,18 +2,23 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <AssemblyName>wotty-Cursor-Leap</AssemblyName>
     <ApplicationIcon>Assets/phone-bridge.ico</ApplicationIcon>
-    <Version>0.0.52</Version>
+    <Version>0.0.53</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="Assets/phone-bridge-icon.png" />
     <Resource Include="Assets/phone-bridge.ico" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Web" />
+    <Reference Include="System.Management" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 
 </Project>

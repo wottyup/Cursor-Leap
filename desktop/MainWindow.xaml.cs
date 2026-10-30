@@ -1,6 +1,10 @@
+using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Management;
 using System.Text;
-using System.Text.Json;
+using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -12,6 +16,7 @@ public partial class MainWindow : Window
 {
     private Process? _engine;
     private readonly object _writeLock = new();
+    private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
     private bool _engineReady;
     private bool _closing;
     private readonly DispatcherTimer _speedTimer;
@@ -47,7 +52,6 @@ public partial class MainWindow : Window
                     RedirectStandardInput = true,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
-                    StandardInputEncoding = new UTF8Encoding(false),
                     StandardOutputEncoding = Encoding.UTF8,
                     UseShellExecute = false,
                     CreateNoWindow = true
@@ -84,12 +88,27 @@ public partial class MainWindow : Window
         try
         {
             Send(new { command = "close" });
-            if (_engine is { HasExited: false } && !_engine.WaitForExit(1500)) _engine.Kill(entireProcessTree: true);
+            if (_engine is { HasExited: false } && !_engine.WaitForExit(1500)) KillProcessTree(_engine.Id);
         }
         catch (InvalidOperationException) { }
         catch (System.IO.IOException) { }
         catch (System.ComponentModel.Win32Exception) { }
         finally { _engine?.Dispose(); _engine = null; }
+    }
+
+    private static void KillProcessTree(int processId)
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT ProcessId FROM Win32_Process WHERE ParentProcessId=" + processId);
+            foreach (ManagementObject child in searcher.Get())
+                using (child) KillProcessTree(Convert.ToInt32(child["ProcessId"]));
+        }
+        catch (ManagementException) { }
+        try { using var process = Process.GetProcessById(processId); process.Kill(); }
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
     }
 
     private void Send(object message)
@@ -98,7 +117,13 @@ public partial class MainWindow : Window
         {
             try
             {
-                if (_engine is { HasExited: false }) _engine.StandardInput.WriteLine(JsonSerializer.Serialize(message));
+                if (_engine is { HasExited: false })
+                {
+                    var json = _json.Serialize(message);
+                    var bytes = Encoding.UTF8.GetBytes(json + Environment.NewLine);
+                    _engine.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+                    _engine.StandardInput.BaseStream.Flush();
+                }
             }
             catch (InvalidOperationException) { StatusText.Text = "控制服务未运行"; }
             catch (System.IO.IOException) { StatusText.Text = "控制服务连接已中断"; }
@@ -109,10 +134,9 @@ public partial class MainWindow : Window
     {
         try
         {
-            using var json = JsonDocument.Parse(line);
-            var data = json.RootElement;
-            if (!data.TryGetProperty("type", out var kind)) return;
-            switch (kind.GetString())
+            var data = _json.DeserializeObject(line) as Dictionary<string, object>;
+            if (data == null || !data.TryGetValue("type", out var kind)) return;
+            switch (kind?.ToString())
             {
                 case "ready":
                     _engineReady = true;
@@ -121,21 +145,21 @@ public partial class MainWindow : Window
                     Send(new { command = "refresh" });
                     break;
                 case "status":
-                    if (data.TryGetProperty("text", out var text)) StatusText.Text = text.GetString() ?? "";
+                    if (data.TryGetValue("text", out var text)) StatusText.Text = text?.ToString() ?? "";
                     break;
                 case "devices":
-                    var devices = data.GetProperty("devices").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
-                    var selected = data.TryGetProperty("selected", out var chosen) ? chosen.GetString() ?? "" : "";
+                    var devices = ((object[])data["devices"]).Select(x => x?.ToString() ?? "").ToArray();
+                    var selected = data.TryGetValue("selected", out var chosen) ? chosen?.ToString() ?? "" : "";
                     DeviceList.ItemsSource = devices;
                     DeviceList.SelectedItem = devices.Contains(selected) ? selected : devices.FirstOrDefault();
                     break;
                 case "connection":
-                    var connected = data.GetProperty("connected").GetBoolean();
+                    var connected = Convert.ToBoolean(data["connected"]);
                     ConnectButton.IsEnabled = !connected;
                     DisconnectButton.IsEnabled = connected;
                     break;
                 case "screenshot":
-                    if (data.TryGetProperty("path", out var path) && path.GetString() is string file)
+                    if (data.TryGetValue("path", out var path) && path is string file)
                     {
                         try
                         {
@@ -152,14 +176,15 @@ public partial class MainWindow : Window
                     }
                     break;
                 case "state":
-                    if (data.TryGetProperty("pc_edge", out var pcEdge)) SelectEdge(PcEdge, pcEdge.GetString());
-                    if (data.TryGetProperty("phone_edge", out var phoneEdge)) SelectEdge(PhoneEdge, phoneEdge.GetString());
-                    if (data.TryGetProperty("speed", out var speed)) SpeedSlider.Value = speed.GetDouble();
-                    if (data.TryGetProperty("image_navigation", out var navigation)) ImageNavigation.IsChecked = navigation.GetBoolean();
+                    if (data.TryGetValue("pc_edge", out var pcEdge)) SelectEdge(PcEdge, pcEdge?.ToString());
+                    if (data.TryGetValue("phone_edge", out var phoneEdge)) SelectEdge(PhoneEdge, phoneEdge?.ToString());
+                    if (data.TryGetValue("speed", out var speed)) SpeedSlider.Value = Convert.ToDouble(speed);
+                    if (data.TryGetValue("image_navigation", out var navigation)) ImageNavigation.IsChecked = Convert.ToBoolean(navigation);
                     break;
             }
         }
-        catch (JsonException) { StatusText.Text = "控制服务消息格式错误"; }
+        catch (ArgumentException) { StatusText.Text = "控制服务消息格式错误"; }
+        catch (InvalidOperationException) { StatusText.Text = "控制服务消息格式错误"; }
     }
 
     private void PushSettings()

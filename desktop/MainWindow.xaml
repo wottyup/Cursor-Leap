@@ -1,7 +1,7 @@
 <Window x:Class="CursorLeap.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="键鼠跨屏 · wotty-Cursor-Leap" Width="1180" Height="850" MinWidth="880" MinHeight="660"
+        Title="键鼠跨屏 · wotty-Cursor-Leap" Width="790" Height="850" MinWidth="750" MinHeight="660"
         WindowStartupLocation="CenterScreen" Background="#F6F9FD" FontFamily="Microsoft YaHei UI">
     <Window.Resources>
         <SolidColorBrush x:Key="Blue" Color="#0878F8"/>
@@ -68,14 +68,14 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
                         <Image Source="Assets/phone-bridge-icon.png" Width="108" Height="74" Stretch="Uniform" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="28" FontWeight="Bold" Foreground="#121C2A"/>
-                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.59" FontSize="16" Foreground="#253246"/>
+                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.60" FontSize="16" Foreground="#253246"/>
                             <TextBlock Text="用电脑的键盘和鼠标操作你的安卓手机" Style="{StaticResource MutedText}"/></StackPanel>
                     </StackPanel>
                     <GroupBox Header="  连接设置">
-                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="165"/><ColumnDefinition Width="*"/><ColumnDefinition Width="170"/></Grid.ColumnDefinitions>
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="130"/><ColumnDefinition Width="*"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                             <TextBlock Grid.Row="0" Text="ADB 设备" Style="{StaticResource LabelText}"/>
-                            <ComboBox x:Name="DeviceList" Grid.Row="0" Grid.Column="1" MinWidth="280" Margin="0,0,10,8" SelectionChanged="DeviceChanged"/>
+                            <ComboBox x:Name="DeviceList" Grid.Row="0" Grid.Column="1" MinWidth="180" Margin="0,0,10,8" SelectionChanged="DeviceChanged"/>
                             <Button Grid.Row="0" Grid.Column="2" Content="⟳  刷新" Margin="0,0,0,8" Click="RefreshDevices"/>
                             <TextBlock Grid.Row="1" Text="无线地址" Style="{StaticResource LabelText}"/>
                             <TextBox x:Name="WifiAddress" Grid.Row="1" Grid.Column="1" Margin="0,0,10,8" ToolTip="例如 192.168.1.100:5555"/>
@@ -119,7 +119,7 @@
                                 <Slider x:Name="SpeedSlider" Width="92" Minimum="0.5" Maximum="5" Value="1" TickFrequency="0.1" ValueChanged="SpeedChanged"/>
                                 <TextBlock x:Name="SpeedValue" Width="42" Margin="8,0,0,0" VerticalAlignment="Center" Text="1.0×"/>
                             </StackPanel>
-                            <CheckBox x:Name="ImageNavigation" Grid.Row="3" Grid.ColumnSpan="2" Content="左右方向键切图（控制手机时：← 上一张，→ 下一张）" IsChecked="True" Margin="0,8,0,3" Checked="NavigationChanged" Unchecked="NavigationChanged"/>
+                            <CheckBox x:Name="ImageNavigation" Grid.Row="3" Grid.ColumnSpan="3" Content="左右方向键切图（控制手机时：← 上一张，→ 下一张）" IsChecked="True" Margin="0,8,0,3" Checked="NavigationChanged" Unchecked="NavigationChanged"/>
                         </Grid>
                     </GroupBox>
                     <GroupBox Header="  连接控制">

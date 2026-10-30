@@ -43,9 +43,9 @@ public class CursorService extends Service {
         if (!Settings.canDrawOverlays(this)) { stopSelf(); return; }
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             NotificationManager notifications = (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
-            notifications.createNotificationChannel(new NotificationChannel("phonebridge", "手机跨屏连接", NotificationManager.IMPORTANCE_LOW));
+            notifications.createNotificationChannel(new NotificationChannel("phonebridge", "键鼠跨屏连接", NotificationManager.IMPORTANCE_LOW));
             Notification notification = new Notification.Builder(this, "phonebridge")
-                .setContentTitle("手机跨屏已连接").setSmallIcon(android.R.drawable.ic_menu_share).build();
+                .setContentTitle("键鼠跨屏已连接").setSmallIcon(android.R.drawable.ic_menu_share).build();
             startForeground(9, notification);
         }
         wm = (WindowManager)getSystemService(WINDOW_SERVICE);

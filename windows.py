@@ -91,11 +91,11 @@ class App:
         self.pc = tk.StringVar(value='右'); self.phone = tk.StringVar(value='左')
         self.speed = tk.DoubleVar(value=1.0)
         self.cursor_size = tk.IntVar(value=36); self.cursor_color = '#FFFFFF'
-        root.title('手机跨屏'); root.geometry('620x700')
+        root.title('键鼠跨屏 · wotty-Cursor-Leap'); root.geometry('620x700')
         icon_path = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), 'phone-bridge.ico')
         if os.path.isfile(icon_path): root.iconbitmap(icon_path)
         f = ttk.Frame(root, padding=20); f.pack(fill='both', expand=True)
-        ttk.Label(f, text='手机跨屏', font=('Microsoft YaHei UI', 18, 'bold')).pack(anchor='w')
+        ttk.Label(f, text='键鼠跨屏', font=('Microsoft YaHei UI', 18, 'bold')).pack(anchor='w')
         ttk.Label(f, text='Windows + Android · ADB 连接').pack(anchor='w', pady=(0, 16))
         row = ttk.Frame(f); row.pack(fill='x')
         ttk.Label(row, text='ADB 设备').pack(side='left')

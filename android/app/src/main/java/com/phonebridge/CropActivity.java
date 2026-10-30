@@ -106,14 +106,14 @@ public class CropActivity extends Activity {
             Toast.makeText(this, "请先拖动选择区域", Toast.LENGTH_SHORT).show(); return;
         }
         Bitmap cropped = Bitmap.createBitmap(source, bounds.left, bounds.top, bounds.width(), bounds.height());
-        String name = "PhoneBridge_" + System.currentTimeMillis() + ".png";
+        String name = "wotty-Cursor-Leap_" + System.currentTimeMillis() + ".png";
         Uri savedUri = null;
         try {
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
                 values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/PhoneBridge");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/wotty-Cursor-Leap");
                 Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
                 if (uri == null) throw new IllegalStateException("无法创建图片");
                 savedUri = uri;
@@ -121,7 +121,7 @@ public class CropActivity extends Activity {
                     if (out == null || !cropped.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new IllegalStateException("保存失败");
                 }
             } else {
-                File dir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "PhoneBridge");
+                File dir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "wotty-Cursor-Leap");
                 if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("无法创建目录");
                 try (OutputStream out = new FileOutputStream(new File(dir, name))) { cropped.compress(Bitmap.CompressFormat.PNG, 100, out); }
             }

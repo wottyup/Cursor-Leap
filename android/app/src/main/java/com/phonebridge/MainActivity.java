@@ -21,7 +21,7 @@ public class MainActivity extends Activity {
         root.setPadding(40, 60, 40, 40);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         TextView info = new TextView(this);
-        info.setText("手机跨屏\n\n键鼠控制由电脑端通过 ADB 完成。此 App 用于区域截图、分享、文字剪贴板中转和可选的找鼠标提示。找鼠标提示需要悬浮窗权限；无需开启无障碍服务。");
+        info.setText("键鼠跨屏 / wotty-Cursor-Leap\n\n键鼠控制由电脑端通过 ADB 完成。此 App 用于区域截图、分享、文字剪贴板中转和可选的找鼠标提示。找鼠标提示需要悬浮窗权限；无需开启无障碍服务。");
         info.setTextSize(18);
         root.addView(info);
         status = new TextView(this);
@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
             if (incomingText.isEmpty()) { status.setText("电脑还没有发送文字"); return; }
             ClipboardManager clipboard = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
             if (clipboard == null) { status.setText("无法写入手机剪贴板"); return; }
-            clipboard.setPrimaryClip(ClipData.newPlainText("PhoneBridge", incomingText));
+            clipboard.setPrimaryClip(ClipData.newPlainText("键鼠跨屏", incomingText));
             getSharedPreferences("bridge", MODE_PRIVATE).edit().remove("incoming_clipboard").apply();
             status.setText("电脑文字已复制到手机剪贴板");
         });

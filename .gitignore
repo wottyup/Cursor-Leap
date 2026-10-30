@@ -8,3 +8,5 @@ android/build/
 dist/
 build/
 *.spec
+desktop/bin/
+desktop/obj/

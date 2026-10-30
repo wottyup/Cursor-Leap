@@ -1,6 +1,6 @@
 import ctypes as c
 from ctypes import wintypes as w
-import io, json, os, queue, socket, struct, subprocess, sys, threading, time
+import io, json, os, queue, socket, struct, subprocess, sys, tempfile, threading, time
 from PIL import Image
 import win32clipboard
 from collections import deque
@@ -216,6 +216,7 @@ class App:
         if address in devices:
             self.device.set(address); self.status.set('无线 ADB 已连接，请点击“连接并启用”')
         else: self.status.set('无线连接失败：' + output)
+        if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'devices', 'devices': devices, 'selected': self.device.get()})
     def pair_wifi(self):
         try: address = self.validate_address(self.pair_address.get())
         except ValueError as e: messagebox.showerror('地址无效', str(e)); return
@@ -247,7 +248,7 @@ class App:
     def copy_to_phone(self):
         if not self.clipboard_bridge or self.clipboard_bridge.closed:
             self.status.set('手机剪贴板通道未连接'); return
-        try: value = self.root.clipboard_get()
+        try: value = self.root.clipboard_get() if not getattr(self, 'bridge_mode', False) else self.read_windows_clipboard()
         except tk.TclError: value = ''
         if not value:
             self.status.set('电脑剪贴板没有文字'); return
@@ -255,6 +256,11 @@ class App:
             self.clipboard_bridge.set_clipboard(value)
             self.status.set('文字已送到手机剪贴板')
         except (OSError, ValueError) as error: self.status.set('发送文字失败：' + str(error))
+    @staticmethod
+    def read_windows_clipboard():
+        win32clipboard.OpenClipboard()
+        try: return win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
+        finally: win32clipboard.CloseClipboard()
     def copy_from_phone(self):
         if not self.overlay:
             self.status.set('剪贴板同步需要手机端悬浮服务，请在手机 App 中开启悬浮指针'); return
@@ -274,6 +280,17 @@ class App:
         previous = self.device.get()
         self.devices['values'] = devices; self.device.set(previous if previous in devices else devices[0] if devices else '')
         self.status.set('请选择设备并连接' if devices else '未发现 ADB 设备，请检查连接与调试授权')
+        if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'devices', 'devices': devices, 'selected': self.device.get()})
+    def bridge_get_state(self):
+        if getattr(self, 'bridge_mode', False):
+            self.emit_bridge({'type': 'state', 'pc_edge': self.pc_edge, 'phone_edge': self.phone_edge,
+                              'speed': self.speed_value, 'image_navigation': self.image_navigation_enabled,
+                              'running': self.running, 'device': self.device.get()})
+    def bridge_connect(self):
+        if getattr(self, 'bridge_mode', False) and not self.device.get():
+            self.status.set('请先选择 ADB 设备并授权调试')
+            return
+        self.connect()
     def connect(self):
         if self.running or self.connecting: return
         if not self.device.get(): messagebox.showerror('连接失败', '请先连接并授权 Android ADB 调试。'); return
@@ -320,6 +337,7 @@ class App:
         threading.Thread(target=self.sender, args=(hid, self.out, generation), daemon=True).start()
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         self.status.set('已连接，移动鼠标到所选电脑边缘')
+        if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
     def start_video_frames(self, adb, serial, generation):
         video = VideoFrames(adb, serial)
         try:
@@ -350,7 +368,7 @@ class App:
     def connection_failed(self, generation, error):
         if generation != self.generation: return
         self.connecting = False; self.status.set('连接失败')
-        messagebox.showerror('连接失败', '请检查 USB 调试连接及手机虚拟 HID 支持。' + NL + error)
+        if not getattr(self, 'bridge_mode', False): messagebox.showerror('连接失败', '请检查 USB 调试连接及手机虚拟 HID 支持。' + NL + error)
     def sender(self, hid, out, generation):
         touch_pressed = False
         touch_x = touch_y = 0
@@ -599,6 +617,14 @@ class App:
     def set_pc_clipboard(self, value):
         if not value:
             self.status.set('手机剪贴板没有可读取的文字'); return
+        if getattr(self, 'bridge_mode', False):
+            win32clipboard.OpenClipboard()
+            try:
+                win32clipboard.EmptyClipboard()
+                win32clipboard.SetClipboardData(win32clipboard.CF_UNICODETEXT, value)
+            finally: win32clipboard.CloseClipboard()
+            self.status.set('已复制手机文字到电脑')
+            return
         self.root.clipboard_clear()
         self.root.clipboard_append(value)
         self.root.update()
@@ -648,6 +674,7 @@ class App:
                 except Exception: pass
             threading.Thread(target=remove_forward, daemon=True).start()
         self.serial = self.port = None; self.status.set('已断开')
+        if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': False})
         self.brightness_value = None
         self.shortcut_keys.clear()
     def start_volume_repeat(self, vk, code):
@@ -828,5 +855,65 @@ class App:
         self.disconnect()
         self.root.destroy()
 
+def run_bridge():
+    sys.stdout.reconfigure(encoding='utf-8')
+    sys.stdin.reconfigure(encoding='utf-8')
+    root = tk.Tk()
+    root.withdraw()
+    app = App(root); app.bridge_mode = True
+    root.withdraw()
+    output_lock = threading.Lock()
+    def emit(message):
+        with output_lock:
+            print(json.dumps(message, ensure_ascii=False), flush=True)
+    app.emit_bridge = emit
+    app.status.trace_add('write', lambda *_: emit({'type': 'status', 'text': app.status.get()}))
+    def save_screenshot(dib):
+        try:
+            image = Image.open(io.BytesIO(b'BM' + struct.pack('<IHHI', len(dib) + 14, 0, 0, 14) + dib))
+            output = os.path.join(tempfile.gettempdir(), f'cursor-leap-{time.monotonic_ns()}.png')
+            image.save(output)
+            app.emit_bridge({'type': 'screenshot', 'path': output})
+        except (OSError, ValueError) as error:
+            app.post_ui(lambda: app.status.set('截图转换失败：' + str(error)))
+    app.set_image_clipboard = save_screenshot
+    def command(message):
+        try: name = message.get('command')
+        except AttributeError: return
+        try:
+            apply_command(name, message)
+        except (ValueError, TypeError, tk.TclError) as error:
+            app.status.set('操作失败：' + str(error))
+    def apply_command(name, message):
+        if name == 'refresh': app.refresh()
+        elif name == 'get_state': app.bridge_get_state()
+        elif name == 'select_device': app.device.set(str(message.get('serial', '')))
+        elif name == 'connect': app.bridge_connect()
+        elif name == 'disconnect': app.disconnect()
+        elif name == 'connect_wifi': app.wifi_address.set(str(message.get('address', ''))); app.connect_wifi()
+        elif name == 'pair_wifi':
+            app.pair_address.set(str(message.get('address', '')))
+            app.pair_code.set(str(message.get('code', '')))
+            app.pair_wifi()
+        elif name == 'pc_edge' and message.get('value') in app.sides.values():
+            app.pc.set(next(label for label, value in app.sides.items() if value == message['value']))
+        elif name == 'phone_edge' and message.get('value') in app.sides.values():
+            app.phone.set(next(label for label, value in app.sides.items() if value == message['value']))
+        elif name == 'speed': app.speed.set(max(0.5, min(5.0, float(message.get('value', 1)))))
+        elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
+        elif name == 'copy_to_phone': app.copy_to_phone()
+        elif name == 'close': app.close()
+    def read_commands():
+        for line in sys.stdin:
+            try: message = json.loads(line)
+            except json.JSONDecodeError: continue
+            app.post_ui(lambda message=message: command(message))
+        app.post_ui(app.close)
+    threading.Thread(target=read_commands, daemon=True).start()
+    emit({'type': 'ready'})
+    root.mainloop()
+
 if __name__ == '__main__':
-    root = tk.Tk(); app = App(root); root.mainloop()
+    if '--bridge' in sys.argv: run_bridge()
+    else:
+        root = tk.Tk(); app = App(root); root.mainloop()

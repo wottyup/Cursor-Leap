@@ -1,0 +1,283 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace CursorLeap.Desktop;
+
+public partial class MainWindow : Window
+{
+    private Process? _engine;
+    private readonly object _writeLock = new();
+    private bool _engineReady;
+    private bool _closing;
+    private readonly DispatcherTimer _speedTimer;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        PcEdge.SelectedIndex = 1;
+        PhoneEdge.SelectedIndex = 0;
+        _speedTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _speedTimer.Tick += (_, _) => { _speedTimer.Stop(); Send(new { command = "speed", value = SpeedSlider.Value }); };
+        UpdateDirectionDiagram();
+        DisconnectButton.IsEnabled = false;
+        Closed += (_, _) => { _closing = true; StopEngine(); };
+        Loaded += (_, _) => StartEngine();
+    }
+
+    private void StartEngine()
+    {
+        var path = System.IO.Path.Combine(AppContext.BaseDirectory, "CursorLeapEngine.exe");
+        if (!System.IO.File.Exists(path))
+        {
+            StatusText.Text = "缺少控制服务 CursorLeapEngine.exe";
+            return;
+        }
+        try
+        {
+            _engine = new Process
+            {
+                StartInfo = new ProcessStartInfo(path, "--bridge")
+                {
+                    WorkingDirectory = AppContext.BaseDirectory,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardInputEncoding = new UTF8Encoding(false),
+                    StandardOutputEncoding = Encoding.UTF8,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                },
+                EnableRaisingEvents = true
+            };
+            _engine.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is null || _closing) return;
+                Dispatcher.BeginInvoke(() => Receive(e.Data));
+            };
+            _engine.ErrorDataReceived += (_, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Data) && !_closing) Dispatcher.BeginInvoke(() => StatusText.Text = e.Data);
+            };
+            _engine.Exited += (_, _) =>
+            {
+                if (_closing) return;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    _engineReady = false;
+                    if (IsLoaded) StatusText.Text = "控制服务已退出，请重新打开程序";
+                });
+            };
+            _engine.Start();
+            _engine.BeginOutputReadLine();
+            _engine.BeginErrorReadLine();
+        }
+        catch (Exception ex) { StatusText.Text = "启动控制服务失败：" + ex.Message; }
+    }
+
+    private void StopEngine()
+    {
+        try
+        {
+            Send(new { command = "close" });
+            if (_engine is { HasExited: false } && !_engine.WaitForExit(1500)) _engine.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException) { }
+        catch (System.IO.IOException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+        finally { _engine?.Dispose(); _engine = null; }
+    }
+
+    private void Send(object message)
+    {
+        lock (_writeLock)
+        {
+            try
+            {
+                if (_engine is { HasExited: false }) _engine.StandardInput.WriteLine(JsonSerializer.Serialize(message));
+            }
+            catch (InvalidOperationException) { StatusText.Text = "控制服务未运行"; }
+            catch (System.IO.IOException) { StatusText.Text = "控制服务连接已中断"; }
+        }
+    }
+
+    private void Receive(string line)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(line);
+            var data = json.RootElement;
+            if (!data.TryGetProperty("type", out var kind)) return;
+            switch (kind.GetString())
+            {
+                case "ready":
+                    _engineReady = true;
+                    StatusText.Text = "控制服务已就绪，正在查找设备…";
+                    PushSettings();
+                    Send(new { command = "refresh" });
+                    break;
+                case "status":
+                    if (data.TryGetProperty("text", out var text)) StatusText.Text = text.GetString() ?? "";
+                    break;
+                case "devices":
+                    var devices = data.GetProperty("devices").EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+                    var selected = data.TryGetProperty("selected", out var chosen) ? chosen.GetString() ?? "" : "";
+                    DeviceList.ItemsSource = devices;
+                    DeviceList.SelectedItem = devices.Contains(selected) ? selected : devices.FirstOrDefault();
+                    break;
+                case "connection":
+                    var connected = data.GetProperty("connected").GetBoolean();
+                    ConnectButton.IsEnabled = !connected;
+                    DisconnectButton.IsEnabled = connected;
+                    break;
+                case "screenshot":
+                    if (data.TryGetProperty("path", out var path) && path.GetString() is string file)
+                    {
+                        try
+                        {
+                            var bitmap = new System.Windows.Media.Imaging.BitmapImage();
+                            bitmap.BeginInit();
+                            bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                            bitmap.UriSource = new Uri(file, UriKind.Absolute);
+                            bitmap.EndInit();
+                            Clipboard.SetImage(bitmap);
+                            StatusText.Text = "截图已复制到电脑剪贴板";
+                            System.IO.File.Delete(file);
+                        }
+                        catch (Exception ex) { StatusText.Text = "截图读取失败：" + ex.Message; }
+                    }
+                    break;
+                case "state":
+                    if (data.TryGetProperty("pc_edge", out var pcEdge)) SelectEdge(PcEdge, pcEdge.GetString());
+                    if (data.TryGetProperty("phone_edge", out var phoneEdge)) SelectEdge(PhoneEdge, phoneEdge.GetString());
+                    if (data.TryGetProperty("speed", out var speed)) SpeedSlider.Value = speed.GetDouble();
+                    if (data.TryGetProperty("image_navigation", out var navigation)) ImageNavigation.IsChecked = navigation.GetBoolean();
+                    break;
+            }
+        }
+        catch (JsonException) { StatusText.Text = "控制服务消息格式错误"; }
+    }
+
+    private void PushSettings()
+    {
+        Send(new { command = "pc_edge", value = SelectedEdge(PcEdge) });
+        Send(new { command = "phone_edge", value = SelectedEdge(PhoneEdge) });
+        Send(new { command = "speed", value = SpeedSlider.Value });
+        Send(new { command = "image_navigation", enabled = ImageNavigation.IsChecked == true });
+    }
+
+    private static string SelectedEdge(ComboBox box) =>
+        (box.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "right";
+
+    private static void SelectEdge(ComboBox box, string? edge)
+    {
+        foreach (ComboBoxItem item in box.Items)
+            if (item.Tag?.ToString() == edge) { box.SelectedItem = item; return; }
+    }
+
+    private static string ChineseEdge(string edge) => edge switch
+    {
+        "left" => "左", "right" => "右", "top" => "上", _ => "下"
+    };
+
+    private void UpdateDirectionDiagram()
+    {
+        if (DirectionLine is null || ExitIndicator is null || DirectionArrow is null || ReturnLine is null || ReturnIndicator is null || ReturnArrow is null || DirectionCaption is null) return;
+        var pc = SelectedEdge(PcEdge);
+        var phone = SelectedEdge(PhoneEdge);
+        var (startX, startY) = pc switch
+        {
+            "left" => (10.0, 47.0),
+            "top" => (59.0, 14.0),
+            "bottom" => (59.0, 81.0),
+            _ => (107.0, 47.0)
+        };
+        var visualStartX = pc == "left" ? 108.0 : startX;
+        var visualStartY = startY;
+        var (entryX, entryY) = phone switch
+        {
+            "left" => (155.0, 47.0), "right" => (195.0, 47.0),
+            "top" => (175.0, 12.0), _ => (175.0, 92.0)
+        };
+        DirectionLine.X1 = visualStartX; DirectionLine.Y1 = visualStartY;
+        DirectionLine.X2 = entryX; DirectionLine.Y2 = entryY;
+        ExitIndicator.X1 = startX - (pc is "top" or "bottom" ? 8 : 0);
+        ExitIndicator.Y1 = startY - (pc is "left" or "right" ? 8 : 0);
+        ExitIndicator.X2 = startX + (pc is "top" or "bottom" ? 8 : 0);
+        ExitIndicator.Y2 = startY + (pc is "left" or "right" ? 8 : 0);
+        DirectionArrow.Text = pc switch { "left" => "←", "top" => "↑", "bottom" => "↓", _ => "→" };
+        Canvas.SetLeft(DirectionArrow, entryX - 15);
+        Canvas.SetTop(DirectionArrow, entryY - 24);
+        ReturnLine.X1 = entryX; ReturnLine.Y1 = entryY + 11;
+        ReturnLine.X2 = visualStartX; ReturnLine.Y2 = visualStartY + 11;
+        ReturnIndicator.X1 = entryX - (phone is "top" or "bottom" ? 8 : 0);
+        ReturnIndicator.Y1 = entryY + (phone is "left" or "right" ? 4 : 11);
+        ReturnIndicator.X2 = entryX + (phone is "top" or "bottom" ? 8 : 0);
+        ReturnIndicator.Y2 = entryY + (phone is "left" or "right" ? 18 : 11);
+        ReturnArrow.Text = phone switch { "left" => "←", "right" => "→", "top" => "↑", _ => "↓" };
+        Canvas.SetLeft(ReturnArrow, startX - 3);
+        Canvas.SetTop(ReturnArrow, startY - 9);
+        Canvas.SetLeft(ExitPoint, startX - 3);
+        Canvas.SetTop(ExitPoint, startY - 3);
+        Canvas.SetLeft(ReturnPoint, entryX - 3);
+        Canvas.SetTop(ReturnPoint, entryY - 3);
+        DirectionCaption.Text = $"电脑{ChineseEdge(pc)}出 · 手机{ChineseEdge(phone)}返";
+    }
+
+    private void Navigate(object sender, RoutedEventArgs e)
+    {
+        var page = (sender as Button)?.Tag?.ToString() ?? "Connect";
+        ConnectPage.Visibility = page == "Connect" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
+        ShortcutsPage.Visibility = page == "Shortcuts" ? Visibility.Visible : Visibility.Collapsed;
+        AboutPage.Visibility = page == "About" ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var button in new[] { NavConnect, NavSettings, NavShortcuts, NavAbout })
+        {
+            button.Background = button.Tag?.ToString() == page ? new SolidColorBrush(Color.FromRgb(216, 235, 255)) : Brushes.Transparent;
+            button.Foreground = button.Tag?.ToString() == page ? new SolidColorBrush(Color.FromRgb(0, 110, 235)) : new SolidColorBrush(Color.FromRgb(38, 52, 72));
+        }
+    }
+
+    private void RefreshDevices(object sender, RoutedEventArgs e) => Send(new { command = "refresh" });
+    private void DeviceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DeviceList.SelectedItem is string serial) Send(new { command = "select_device", serial });
+    }
+    private void ConnectWifi(object sender, RoutedEventArgs e) => Send(new { command = "connect_wifi", address = WifiAddress.Text.Trim() });
+    private void PairWifi(object sender, RoutedEventArgs e)
+    {
+        Send(new { command = "pair_wifi", address = PairAddress.Text.Trim(), code = PairCode.Password.Trim() });
+        PairCode.Clear();
+    }
+    private void Connect(object sender, RoutedEventArgs e)
+    {
+        if (!_engineReady) { StatusText.Text = "控制服务尚未就绪"; return; }
+        Send(new { command = "select_device", serial = DeviceList.SelectedItem?.ToString() ?? "" });
+        PushSettings();
+        Send(new { command = "connect" });
+    }
+    private void Disconnect(object sender, RoutedEventArgs e) => Send(new { command = "disconnect" });
+    private void CopyToPhone(object sender, RoutedEventArgs e) => Send(new { command = "copy_to_phone" });
+    private void EdgeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateDirectionDiagram();
+        if (PcEdge is null || PhoneEdge is null) return;
+        Send(new { command = "pc_edge", value = SelectedEdge(PcEdge) });
+        Send(new { command = "phone_edge", value = SelectedEdge(PhoneEdge) });
+    }
+    private void SpeedChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SpeedValue is null) return;
+        SpeedValue.Text = $"{SpeedSlider.Value:F1}×";
+        _speedTimer?.Stop();
+        _speedTimer?.Start();
+    }
+    private void NavigationChanged(object sender, RoutedEventArgs e)
+    {
+        if (ImageNavigation is not null) Send(new { command = "image_navigation", enabled = ImageNavigation.IsChecked == true });
+    }
+}

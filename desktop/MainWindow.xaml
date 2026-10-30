@@ -62,25 +62,13 @@
         <Style x:Key="MutedText" TargetType="TextBlock"><Setter Property="Foreground" Value="#77869A"/><Setter Property="FontSize" Value="12"/></Style>
     </Window.Resources>
     <Grid>
-        <Grid.ColumnDefinitions><ColumnDefinition Width="188"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-        <Border Background="#EFF5FB" BorderBrush="#DEE8F1" BorderThickness="0,0,1,0">
-            <StackPanel Margin="14,26,14,0">
-                <StackPanel Orientation="Horizontal" Margin="6,0,0,28"><Image Source="Assets/phone-bridge-icon.png" Width="35" Height="35"/>
-                    <StackPanel Margin="9,0,0,0" VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="16" FontWeight="Bold"/>
-                        <TextBlock Text="v0.0.58" Foreground="#6B7B8F" FontSize="11"/></StackPanel></StackPanel>
-                <Button x:Name="NavConnect" Tag="Connect" Click="Navigate" Margin="0,0,0,8" Background="#D8EBFF" Foreground="#006EEB" BorderThickness="0"><StackPanel Orientation="Horizontal"><Path Width="16" Height="16" Stretch="Uniform" Data="M2,7 L6,3 9,6 M6,3 L6,13 M9,5 L14,10 11,13 M14,10 L6,10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"/><TextBlock Text="连接" Margin="10,0,0,0"/></StackPanel></Button>
-                <Button x:Name="NavSettings" Tag="Settings" Click="Navigate" Margin="0,0,0,8" BorderThickness="0"><StackPanel Orientation="Horizontal"><Path Width="16" Height="16" Stretch="Uniform" Data="M2,4 L14,4 M2,8 L14,8 M2,12 L14,12 M6,2 L6,6 M10,6 L10,10 M7,10 L7,14" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"/><TextBlock Text="设置" Margin="10,0,0,0"/></StackPanel></Button>
-                <Button x:Name="NavShortcuts" Tag="Shortcuts" Click="Navigate" Margin="0,0,0,8" BorderThickness="0"><StackPanel Orientation="Horizontal"><Path Width="16" Height="16" Stretch="Uniform" Data="M2,4 L14,4 14,12 2,12 Z M4,6 L5,6 M7,6 L8,6 M10,6 L11,6 M4,9 L5,9 M7,9 L12,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"/><TextBlock Text="快捷键" Margin="10,0,0,0"/></StackPanel></Button>
-                <Button x:Name="NavAbout" Tag="About" Click="Navigate" BorderThickness="0"><StackPanel Orientation="Horizontal"><Path Width="16" Height="16" Stretch="Uniform" Data="M8,2 A6,6 0 1 1 7.99,2 M8,7 L8,11 M8,4 L8,5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"/><TextBlock Text="关于" Margin="10,0,0,0"/></StackPanel></Button>
-            </StackPanel>
-        </Border>
-        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <Grid Margin="24,20,24,18">
                 <StackPanel x:Name="ConnectPage">
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
                         <Image Source="Assets/phone-bridge-icon.png" Width="108" Height="74" Stretch="Uniform" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="28" FontWeight="Bold" Foreground="#121C2A"/>
-                            <TextBlock Text="Windows + Android · ADB 连接" FontSize="16" Foreground="#253246"/>
+                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.59" FontSize="16" Foreground="#253246"/>
                             <TextBlock Text="用电脑的键盘和鼠标操作你的安卓手机" Style="{StaticResource MutedText}"/></StackPanel>
                     </StackPanel>
                     <GroupBox Header="  连接设置">
@@ -145,19 +133,6 @@
                     </GroupBox>
                     <GroupBox Header="  快捷键提示"><TextBlock TextWrapping="Wrap" Foreground="#536378" FontSize="13" LineHeight="23"
                         Text="Enter 确定/发送    |    Esc / 右键 返回    |    F1 主页    |    F2 最近任务    |    F3 通知栏    |    F4 电源键&#10;F5/F6 音量减/加    |    F7/F8 亮度减/加    |    F9 手机框选截图&#10;Shift + 左键拖动：模拟手指滑动    |    Ctrl + Alt + Esc 返回电脑"/></GroupBox>
-                </StackPanel>
-                <StackPanel x:Name="SettingsPage" Visibility="Collapsed"><TextBlock Text="设置" FontSize="28" FontWeight="Bold" Margin="0,0,0,16"/>
-                    <GroupBox Header="  跨屏方向"><StackPanel><TextBlock Text="连接页中的两个边缘选择决定鼠标进入手机和从手机返回电脑的方向。" TextWrapping="Wrap"/>
-                        <TextBlock Text="方向图按最近修改的边缘摆放设备，文字标明两端实际边缘。" Margin="0,8,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
-                    <GroupBox Header="  输入方式"><TextBlock Text="鼠标移动与键盘通过 ADB 连接手机；左键拖动无法滑动时，可按住 Shift 再拖动。" TextWrapping="Wrap"/></GroupBox>
-                </StackPanel>
-                <StackPanel x:Name="ShortcutsPage" Visibility="Collapsed"><TextBlock Text="快捷键" FontSize="28" FontWeight="Bold" Margin="0,0,0,16"/>
-                    <GroupBox Header="  手机控制"><TextBlock Text="Esc / 右键：返回    F1：主页    F2：最近任务    F3：通知栏    F4：电源键&#10;F5 / F6：音量    F7 / F8：亮度    F9：在手机框选截图" FontSize="15" LineHeight="31"/></GroupBox>
-                    <GroupBox Header="  手势与切换"><TextBlock Text="Shift + 左键拖动：模拟手指滑动&#10;← / →：上一张 / 下一张（连接页可关闭）&#10;Ctrl + Alt + Esc：紧急返回电脑" FontSize="15" LineHeight="31"/></GroupBox>
-                </StackPanel>
-                <StackPanel x:Name="AboutPage" Visibility="Collapsed"><TextBlock Text="关于" FontSize="28" FontWeight="Bold" Margin="0,0,0,16"/>
-                    <GroupBox Header="  键鼠跨屏"><StackPanel><TextBlock Text="wotty-Cursor-Leap" FontWeight="Bold" FontSize="19"/>
-                        <TextBlock Text="Windows + Android · ADB 连接" Margin="0,5,0,0"/><TextBlock Text="版本 0.0.58" Margin="0,5,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

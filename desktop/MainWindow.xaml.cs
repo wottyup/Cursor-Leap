@@ -281,20 +281,6 @@ public partial class MainWindow : Window
         DirectionCaption.Text = $"电脑{ChineseEdge(pc)}出 · 手机{ChineseEdge(phone)}返";
     }
 
-    private void Navigate(object sender, RoutedEventArgs e)
-    {
-        var page = (sender as Button)?.Tag?.ToString() ?? "Connect";
-        ConnectPage.Visibility = page == "Connect" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPage.Visibility = page == "Settings" ? Visibility.Visible : Visibility.Collapsed;
-        ShortcutsPage.Visibility = page == "Shortcuts" ? Visibility.Visible : Visibility.Collapsed;
-        AboutPage.Visibility = page == "About" ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var button in new[] { NavConnect, NavSettings, NavShortcuts, NavAbout })
-        {
-            button.Background = button.Tag?.ToString() == page ? new SolidColorBrush(Color.FromRgb(216, 235, 255)) : Brushes.Transparent;
-            button.Foreground = button.Tag?.ToString() == page ? new SolidColorBrush(Color.FromRgb(0, 110, 235)) : new SolidColorBrush(Color.FromRgb(38, 52, 72));
-        }
-    }
-
     private void RefreshDevices(object sender, RoutedEventArgs e) => Send(new { command = "refresh" });
     private void DeviceChanged(object sender, SelectionChangedEventArgs e)
     {

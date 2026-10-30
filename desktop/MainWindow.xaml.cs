@@ -214,19 +214,39 @@ public partial class MainWindow : Window
         if (DirectionLine is null || ExitIndicator is null || DirectionArrow is null || ReturnLine is null || ReturnIndicator is null || ReturnArrow is null || DirectionCaption is null) return;
         var pc = SelectedEdge(PcEdge);
         var phone = SelectedEdge(PhoneEdge);
+        var (computerX, computerY) = pc switch
+        {
+            "left" => (18.0, 40.0),
+            "top" => (36.0, 8.0),
+            "bottom" => (36.0, 70.0),
+            _ => (54.0, 40.0)
+        };
+        var (phoneX, phoneY) = phone switch
+        {
+            "left" => (205.0, 37.0),
+            "top" => (215.0, 7.0),
+            "bottom" => (215.0, 70.0),
+            _ => (224.0, 37.0)
+        };
+        Canvas.SetLeft(ComputerModel, computerX);
+        Canvas.SetTop(ComputerModel, computerY);
+        Canvas.SetLeft(PhoneModel, phoneX);
+        Canvas.SetTop(PhoneModel, phoneY);
         var (startX, startY) = pc switch
         {
-            "left" => (10.0, 47.0),
-            "top" => (59.0, 14.0),
-            "bottom" => (59.0, 81.0),
-            _ => (107.0, 47.0)
+            "left" => (computerX, computerY + 33),
+            "top" => (computerX + 48, computerY),
+            "bottom" => (computerX + 48, computerY + 66),
+            _ => (computerX + 96, computerY + 33)
         };
-        var visualStartX = pc == "left" ? 108.0 : startX;
+        var visualStartX = pc == "left" ? computerX + 96 : startX;
         var visualStartY = startY;
         var (entryX, entryY) = phone switch
         {
-            "left" => (155.0, 47.0), "right" => (195.0, 47.0),
-            "top" => (175.0, 12.0), _ => (175.0, 92.0)
+            "left" => (phoneX, phoneY + 41),
+            "right" => (phoneX + 42, phoneY + 41),
+            "top" => (phoneX + 21, phoneY),
+            _ => (phoneX + 21, phoneY + 82)
         };
         DirectionLine.X1 = visualStartX; DirectionLine.Y1 = visualStartY;
         DirectionLine.X2 = entryX; DirectionLine.Y2 = entryY;

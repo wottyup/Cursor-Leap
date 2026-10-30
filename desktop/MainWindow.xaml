@@ -7,11 +7,11 @@
         <SolidColorBrush x:Key="Blue" Color="#0878F8"/>
         <Style TargetType="Button">
             <Setter Property="Background" Value="#EDF3FA"/><Setter Property="Foreground" Value="#263448"/>
-            <Setter Property="BorderBrush" Value="#C9D5E3"/><Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="16,9"/><Setter Property="FontSize" Value="14"/><Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="BorderBrush" Value="#D6E0EC"/><Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="11,5"/><Setter Property="Height" Value="34"/><Setter Property="FontSize" Value="13"/><Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
                 <Border x:Name="Body" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                        BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" Padding="{TemplateBinding Padding}">
                     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
                 <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Body" Property="Opacity" Value="0.83"/></Trigger>
@@ -21,10 +21,39 @@
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="{StaticResource Blue}"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource Blue}"/>
         </Style>
-        <Style TargetType="TextBox"><Setter Property="FontSize" Value="14"/><Setter Property="Padding" Value="11,9"/>
-            <Setter Property="BorderBrush" Value="#C8D4E1"/><Setter Property="Background" Value="White"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
-        <Style TargetType="ComboBox"><Setter Property="FontSize" Value="14"/><Setter Property="Padding" Value="8,7"/>
-            <Setter Property="BorderBrush" Value="#C8D4E1"/><Setter Property="Background" Value="White"/></Style>
+        <Style TargetType="TextBox"><Setter Property="FontSize" Value="13"/><Setter Property="Padding" Value="10,5"/><Setter Property="Height" Value="34"/>
+            <Setter Property="BorderBrush" Value="#D6E0EC"/><Setter Property="Background" Value="White"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+                <Border x:Name="Field" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                    <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"/>
+                </Border>
+                <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#2385F8"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter></Style>
+        <Style TargetType="ComboBoxItem"><Setter Property="Padding" Value="10,6"/><Setter Property="FontSize" Value="13"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+                <Border x:Name="ItemSurface" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter/>
+                </Border>
+                <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#EAF3FF"/></Trigger>
+                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#D8EBFF"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter></Style>
+        <Style TargetType="ComboBox"><Setter Property="FontSize" Value="13"/><Setter Property="Height" Value="34"/>
+            <Setter Property="BorderBrush" Value="#D6E0EC"/><Setter Property="Background" Value="White"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+                <Grid><Border x:Name="Field" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8">
+                    <Grid><ContentPresenter Margin="11,0,32,0" Content="{TemplateBinding SelectionBoxItem}" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <Path Data="M 0 0 L 5 5 L 10 0" Stroke="#66788E" StrokeThickness="1.7" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                        <ToggleButton Focusable="False" Background="Transparent" BorderThickness="0" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
+                        </ToggleButton>
+                    </Grid></Border>
+                    <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" Width="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
+                        <Border Background="White" BorderBrush="#D6E0EC" BorderThickness="1" CornerRadius="8" Padding="4" Margin="0,3,0,0">
+                            <ScrollViewer MaxHeight="220" CanContentScroll="True"><ItemsPresenter/></ScrollViewer>
+                        </Border>
+                    </Popup></Grid>
+                <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#2385F8"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter></Style>
         <Style TargetType="GroupBox"><Setter Property="Margin" Value="0,0,0,12"/><Setter Property="Padding" Value="16,10,16,14"/>
             <Setter Property="BorderBrush" Value="#D9E2EC"/><Setter Property="Background" Value="White"/>
             <Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
@@ -38,7 +67,7 @@
             <StackPanel Margin="14,26,14,0">
                 <StackPanel Orientation="Horizontal" Margin="6,0,0,28"><Image Source="Assets/phone-bridge-icon.png" Width="35" Height="35"/>
                     <StackPanel Margin="9,0,0,0" VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="16" FontWeight="Bold"/>
-                        <TextBlock Text="v0.0.53" Foreground="#6B7B8F" FontSize="11"/></StackPanel></StackPanel>
+                        <TextBlock Text="v0.0.54" Foreground="#6B7B8F" FontSize="11"/></StackPanel></StackPanel>
                 <Button x:Name="NavConnect" Content="▣   连接" Tag="Connect" Click="Navigate" Margin="0,0,0,8" Background="#D8EBFF" Foreground="#006EEB" BorderThickness="0" HorizontalContentAlignment="Left"/>
                 <Button x:Name="NavSettings" Content="⚙   设置" Tag="Settings" Click="Navigate" Margin="0,0,0,8" BorderThickness="0" HorizontalContentAlignment="Left"/>
                 <Button x:Name="NavShortcuts" Content="⌨   快捷键" Tag="Shortcuts" Click="Navigate" Margin="0,0,0,8" BorderThickness="0" HorizontalContentAlignment="Left"/>
@@ -72,18 +101,20 @@
                         </Grid>
                     </GroupBox>
                     <GroupBox Header="  输入控制">
-                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="155"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="132"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                             <TextBlock Text="电脑进入手机的边缘" Style="{StaticResource LabelText}"/>
                             <ComboBox x:Name="PcEdge" Grid.Column="1" SelectionChanged="EdgeChanged" Margin="0,0,0,8"><ComboBoxItem Content="左" Tag="left"/><ComboBoxItem Content="右" Tag="right"/><ComboBoxItem Content="上" Tag="top"/><ComboBoxItem Content="下" Tag="bottom"/></ComboBox>
                             <TextBlock Grid.Row="1" Text="手机返回电脑的边缘" Style="{StaticResource LabelText}"/>
                             <ComboBox x:Name="PhoneEdge" Grid.Row="1" Grid.Column="1" SelectionChanged="EdgeChanged" Margin="0,0,0,8"><ComboBoxItem Content="左" Tag="left"/><ComboBoxItem Content="右" Tag="right"/><ComboBoxItem Content="上" Tag="top"/><ComboBoxItem Content="下" Tag="bottom"/></ComboBox>
-                            <Grid Grid.Column="2" Grid.RowSpan="2" HorizontalAlignment="Right" Margin="20,0,14,0" Width="210" Height="124">
-                                <Canvas x:Name="DirectionDiagram" Width="210" Height="124">
-                                    <Border x:Name="ComputerIcon" Canvas.Left="10" Canvas.Top="14" Width="96" Height="67" BorderBrush="#A8B8CB" BorderThickness="6" CornerRadius="5" Background="#F8FBFF"/>
-                                    <Border Canvas.Left="47" Canvas.Top="82" Width="23" Height="13" Background="#A8B8CB"/>
-                                    <Border Canvas.Left="35" Canvas.Top="94" Width="46" Height="6" CornerRadius="3" Background="#A8B8CB"/>
-                                    <Border x:Name="PhoneIcon" Canvas.Left="155" Canvas.Top="12" Width="40" Height="80" BorderBrush="#0878F8" BorderThickness="5" CornerRadius="8" Background="#E7F2FF"/>
+                            <Grid Grid.Column="2" Grid.RowSpan="3" HorizontalAlignment="Right" Margin="12,0,5,0" Width="294" Height="178">
+                                <Canvas x:Name="DirectionDiagram" Width="294" Height="178">
+                                    <Canvas x:Name="ComputerModel" Width="96" Height="88">
+                                        <Border Width="96" Height="66" BorderBrush="#A8B8CB" BorderThickness="6" CornerRadius="6" Background="#F8FBFF"/>
+                                        <Border Canvas.Left="37" Canvas.Top="67" Width="23" Height="13" Background="#A8B8CB"/>
+                                        <Border Canvas.Left="25" Canvas.Top="80" Width="46" Height="6" CornerRadius="3" Background="#A8B8CB"/>
+                                    </Canvas>
+                                    <Border x:Name="PhoneModel" Width="42" Height="82" BorderBrush="#0878F8" BorderThickness="5" CornerRadius="8" Background="#E7F2FF"/>
                                     <Line x:Name="DirectionLine" Stroke="#0878F8" StrokeThickness="3" StrokeDashArray="2,2"/>
                                     <Line x:Name="ExitIndicator" Stroke="#0878F8" StrokeThickness="3"/>
                                     <TextBlock x:Name="DirectionArrow" FontSize="28" Foreground="#0878F8" FontWeight="Bold"/>
@@ -92,13 +123,15 @@
                                     <TextBlock x:Name="ReturnArrow" FontSize="20" Foreground="#D58E18" FontWeight="Bold"/>
                                     <Ellipse x:Name="ExitPoint" Width="7" Height="7" Fill="#0878F8"/>
                                     <Ellipse x:Name="ReturnPoint" Width="7" Height="7" Fill="#D58E18"/>
-                                    <TextBlock x:Name="DirectionCaption" Canvas.Left="2" Canvas.Top="104" Width="206" FontSize="11" Foreground="#67788D" TextAlignment="Center"/>
+                                    <TextBlock x:Name="DirectionCaption" Canvas.Left="2" Canvas.Top="151" Width="290" FontSize="12" Foreground="#67788D" TextAlignment="Center"/>
                                 </Canvas>
                             </Grid>
                             <TextBlock Grid.Row="2" Text="手机指针速度" Style="{StaticResource LabelText}"/>
-                            <Slider x:Name="SpeedSlider" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,10,45,8" Minimum="0.5" Maximum="5" Value="1" TickFrequency="0.1" ValueChanged="SpeedChanged"/>
-                            <TextBlock x:Name="SpeedValue" Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="1.0×"/>
-                            <CheckBox x:Name="ImageNavigation" Grid.Row="3" Grid.ColumnSpan="3" Content="左右方向键切图（控制手机时：← 上一张，→ 下一张）" IsChecked="True" Margin="0,8,0,3" Checked="NavigationChanged" Unchecked="NavigationChanged"/>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                <Slider x:Name="SpeedSlider" Width="92" Minimum="0.5" Maximum="5" Value="1" TickFrequency="0.1" ValueChanged="SpeedChanged"/>
+                                <TextBlock x:Name="SpeedValue" Width="42" Margin="8,0,0,0" VerticalAlignment="Center" Text="1.0×"/>
+                            </StackPanel>
+                            <CheckBox x:Name="ImageNavigation" Grid.Row="3" Grid.ColumnSpan="2" Content="左右方向键切图（控制手机时：← 上一张，→ 下一张）" IsChecked="True" Margin="0,8,0,3" Checked="NavigationChanged" Unchecked="NavigationChanged"/>
                         </Grid>
                     </GroupBox>
                     <GroupBox Header="  连接控制">
@@ -124,7 +157,7 @@
                 </StackPanel>
                 <StackPanel x:Name="AboutPage" Visibility="Collapsed"><TextBlock Text="关于" FontSize="28" FontWeight="Bold" Margin="0,0,0,16"/>
                     <GroupBox Header="  键鼠跨屏"><StackPanel><TextBlock Text="wotty-Cursor-Leap" FontWeight="Bold" FontSize="19"/>
-                        <TextBlock Text="Windows + Android · ADB 连接" Margin="0,5,0,0"/><TextBlock Text="版本 0.0.53" Margin="0,5,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
+                        <TextBlock Text="Windows + Android · ADB 连接" Margin="0,5,0,0"/><TextBlock Text="版本 0.0.54" Margin="0,5,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

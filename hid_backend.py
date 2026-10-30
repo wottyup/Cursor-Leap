@@ -48,7 +48,6 @@ class HidBackend:
             step_y = max(-127, min(127, dy))
             self.write({'id': 1, 'command': 'report', 'report': [self.buttons, step_x & 255, step_y & 255, 0]})
             dx -= step_x; dy -= step_y
-            if dx or dy: time.sleep(0.01)
     def button(self, buttons):
         self.buttons = buttons
         self.write({'id': 1, 'command': 'report', 'report': [buttons, 0, 0, 0]})

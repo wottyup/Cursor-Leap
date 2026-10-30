@@ -67,7 +67,7 @@
             <StackPanel Margin="14,26,14,0">
                 <StackPanel Orientation="Horizontal" Margin="6,0,0,28"><Image Source="Assets/phone-bridge-icon.png" Width="35" Height="35"/>
                     <StackPanel Margin="9,0,0,0" VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="16" FontWeight="Bold"/>
-                        <TextBlock Text="v0.0.54" Foreground="#6B7B8F" FontSize="11"/></StackPanel></StackPanel>
+                        <TextBlock Text="v0.0.55" Foreground="#6B7B8F" FontSize="11"/></StackPanel></StackPanel>
                 <Button x:Name="NavConnect" Content="▣   连接" Tag="Connect" Click="Navigate" Margin="0,0,0,8" Background="#D8EBFF" Foreground="#006EEB" BorderThickness="0" HorizontalContentAlignment="Left"/>
                 <Button x:Name="NavSettings" Content="⚙   设置" Tag="Settings" Click="Navigate" Margin="0,0,0,8" BorderThickness="0" HorizontalContentAlignment="Left"/>
                 <Button x:Name="NavShortcuts" Content="⌨   快捷键" Tag="Shortcuts" Click="Navigate" Margin="0,0,0,8" BorderThickness="0" HorizontalContentAlignment="Left"/>
@@ -157,7 +157,7 @@
                 </StackPanel>
                 <StackPanel x:Name="AboutPage" Visibility="Collapsed"><TextBlock Text="关于" FontSize="28" FontWeight="Bold" Margin="0,0,0,16"/>
                     <GroupBox Header="  键鼠跨屏"><StackPanel><TextBlock Text="wotty-Cursor-Leap" FontWeight="Bold" FontSize="19"/>
-                        <TextBlock Text="Windows + Android · ADB 连接" Margin="0,5,0,0"/><TextBlock Text="版本 0.0.54" Margin="0,5,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
+                        <TextBlock Text="Windows + Android · ADB 连接" Margin="0,5,0,0"/><TextBlock Text="版本 0.0.55" Margin="0,5,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

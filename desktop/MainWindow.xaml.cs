@@ -31,12 +31,13 @@ public partial class MainWindow : Window
         UpdateDirectionDiagram();
         DisconnectButton.IsEnabled = false;
         Closed += (_, _) => { _closing = true; StopEngine(); };
-        Loaded += (_, _) => StartEngine();
+        ContentRendered += (_, _) => StartEngine();
     }
 
     private void StartEngine()
     {
-        var path = System.IO.Path.Combine(AppContext.BaseDirectory, "CursorLeapEngine.exe");
+        if (_engine != null || _closing) return;
+        var path = System.IO.Path.Combine(AppContext.BaseDirectory, "CursorLeapEngine", "CursorLeapEngine.exe");
         if (!System.IO.File.Exists(path))
         {
             StatusText.Text = "缺少控制服务 CursorLeapEngine.exe";

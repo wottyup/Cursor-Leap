@@ -4,7 +4,7 @@
 
 ## 启动
 
-1. 双击 dist/wotty-Cursor-Leap-lite-v54 目录中的“wotty-Cursor-Leap.exe”启动 WPF 客户端。该目录还包含 CursorLeapEngine.exe 和配置文件，需放在一起。程序已包含 ADB 和 Python，无需安装 Python；电脑需要 .NET Framework 4.8（多数新版 Windows 已自带）。
+1. 双击 dist/wotty-Cursor-Leap-lite-v55 目录中的“wotty-Cursor-Leap.exe”启动 WPF 客户端。该目录还包含 CursorLeapEngine 文件夹和配置文件，需放在一起。程序已包含 ADB 和 Python，无需安装 Python；电脑需要 .NET Framework 4.8（多数新版 Windows 已自带）。
 2. 手机启用开发者选项和 ADB 调试，通过 USB 连接并授权；也可在手机启用“无线调试”，在电脑软件输入手机显示的配对地址和配对码，配对后输入无线调试主页面的连接地址并点击“连接 WiFi”。两个页面的端口可能不同，换 WiFi 后地址也可能变化。已通过 USB 开启旧式 TCP 调试的手机可直接输入 IP:5555。
 3. 保持手机解锁、屏幕常亮。截图框选需要安装本项目手机应用；键鼠和文字剪贴板通过 ADB 工作。
 5. 在 Windows 客户端选择 USB 设备与两端边缘，点击“连接并启用”。

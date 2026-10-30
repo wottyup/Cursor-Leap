@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private bool _engineReady;
     private bool _closing;
     private readonly DispatcherTimer _speedTimer;
+    private ComboBox? _diagramChanged;
 
     public MainWindow()
     {
@@ -215,20 +216,26 @@ public partial class MainWindow : Window
         if (DirectionLine is null || ExitIndicator is null || DirectionArrow is null || ReturnLine is null || ReturnIndicator is null || ReturnArrow is null || DirectionCaption is null) return;
         var pc = SelectedEdge(PcEdge);
         var phone = SelectedEdge(PhoneEdge);
-        var (computerX, computerY) = pc switch
+        var computerX = Canvas.GetLeft(ComputerModel);
+        var computerY = Canvas.GetTop(ComputerModel);
+        var phoneX = Canvas.GetLeft(PhoneModel);
+        var phoneY = Canvas.GetTop(PhoneModel);
+        if (double.IsNaN(computerX)) { computerX = 55; computerY = 52; phoneX = 195; phoneY = 55; }
+        if (_diagramChanged == PhoneEdge)
         {
-            "left" => (18.0, 40.0),
-            "top" => (36.0, 8.0),
-            "bottom" => (36.0, 70.0),
-            _ => (54.0, 40.0)
-        };
-        var (phoneX, phoneY) = phone switch
+            phoneX = phone switch { "left" => computerX + 118, "right" => computerX - 64, _ => computerX + 27 };
+            phoneY = phone switch { "top" => computerY + 98, "bottom" => computerY - 92, _ => computerY + 2 };
+        }
+        else
         {
-            "left" => (205.0, 37.0),
-            "top" => (215.0, 7.0),
-            "bottom" => (215.0, 70.0),
-            _ => (224.0, 37.0)
-        };
+            computerX = pc switch { "left" => phoneX + 64, "right" => phoneX - 118, _ => phoneX - 27 };
+            computerY = pc switch { "top" => phoneY + 92, "bottom" => phoneY - 98, _ => phoneY - 2 };
+        }
+        var shiftX = Math.Max(0, -Math.Min(computerX, phoneX));
+        shiftX -= Math.Max(0, Math.Max(computerX + 96 + shiftX, phoneX + 42 + shiftX) - 294);
+        var shiftY = Math.Max(0, -Math.Min(computerY, phoneY));
+        shiftY -= Math.Max(0, Math.Max(computerY + 88 + shiftY, phoneY + 82 + shiftY) - 190);
+        computerX += shiftX; phoneX += shiftX; computerY += shiftY; phoneY += shiftY;
         Canvas.SetLeft(ComputerModel, computerX);
         Canvas.SetTop(ComputerModel, computerY);
         Canvas.SetLeft(PhoneModel, phoneX);
@@ -240,7 +247,7 @@ public partial class MainWindow : Window
             "bottom" => (computerX + 48, computerY + 66),
             _ => (computerX + 96, computerY + 33)
         };
-        var visualStartX = pc == "left" ? computerX + 96 : startX;
+        var visualStartX = startX;
         var visualStartY = startY;
         var (entryX, entryY) = phone switch
         {
@@ -310,6 +317,7 @@ public partial class MainWindow : Window
     private void CopyToPhone(object sender, RoutedEventArgs e) => Send(new { command = "copy_to_phone" });
     private void EdgeChanged(object sender, SelectionChangedEventArgs e)
     {
+        _diagramChanged = sender as ComboBox;
         UpdateDirectionDiagram();
         if (PcEdge is null || PhoneEdge is null) return;
         Send(new { command = "pc_edge", value = SelectedEdge(PcEdge) });

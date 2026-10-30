@@ -67,11 +67,11 @@
             <StackPanel Margin="14,26,14,0">
                 <StackPanel Orientation="Horizontal" Margin="6,0,0,28"><Image Source="Assets/phone-bridge-icon.png" Width="35" Height="35"/>
                     <StackPanel Margin="9,0,0,0" VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="16" FontWeight="Bold"/>
-                        <TextBlock Text="v0.0.55" Foreground="#6B7B8F" FontSize="11"/></StackPanel></StackPanel>
-                <Button x:Name="NavConnect" Content="▣   连接" Tag="Connect" Click="Navigate" Margin="0,0,0,8" Background="#D8EBFF" Foreground="#006EEB" BorderThickness="0" HorizontalContentAlignment="Left"/>
-                <Button x:Name="NavSettings" Content="⚙   设置" Tag="Settings" Click="Navigate" Margin="0,0,0,8" BorderThickness="0" HorizontalContentAlignment="Left"/>
-                <Button x:Name="NavShortcuts" Content="⌨   快捷键" Tag="Shortcuts" Click="Navigate" Margin="0,0,0,8" BorderThickness="0" HorizontalContentAlignment="Left"/>
-                <Button x:Name="NavAbout" Content="ⓘ   关于" Tag="About" Click="Navigate" BorderThickness="0" HorizontalContentAlignment="Left"/>
+                        <TextBlock Text="v0.0.56" Foreground="#6B7B8F" FontSize="11"/></StackPanel></StackPanel>
+                <Button x:Name="NavConnect" Tag="Connect" Click="Navigate" Margin="0,0,0,8" Background="#D8EBFF" Foreground="#006EEB" BorderThickness="0"><StackPanel Orientation="Horizontal"><Path Width="16" Height="16" Stretch="Uniform" Data="M2,7 L6,3 9,6 M6,3 L6,13 M9,5 L14,10 11,13 M14,10 L6,10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"/><TextBlock Text="连接" Margin="10,0,0,0"/></StackPanel></Button>
+                <Button x:Name="NavSettings" Tag="Settings" Click="Navigate" Margin="0,0,0,8" BorderThickness="0"><StackPanel Orientation="Horizontal"><Path Width="16" Height="16" Stretch="Uniform" Data="M2,4 L14,4 M2,8 L14,8 M2,12 L14,12 M6,2 L6,6 M10,6 L10,10 M7,10 L7,14" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"/><TextBlock Text="设置" Margin="10,0,0,0"/></StackPanel></Button>
+                <Button x:Name="NavShortcuts" Tag="Shortcuts" Click="Navigate" Margin="0,0,0,8" BorderThickness="0"><StackPanel Orientation="Horizontal"><Path Width="16" Height="16" Stretch="Uniform" Data="M2,4 L14,4 14,12 2,12 Z M4,6 L5,6 M7,6 L8,6 M10,6 L11,6 M4,9 L5,9 M7,9 L12,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"/><TextBlock Text="快捷键" Margin="10,0,0,0"/></StackPanel></Button>
+                <Button x:Name="NavAbout" Tag="About" Click="Navigate" BorderThickness="0"><StackPanel Orientation="Horizontal"><Path Width="16" Height="16" Stretch="Uniform" Data="M8,2 A6,6 0 1 1 7.99,2 M8,7 L8,11 M8,4 L8,5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"/><TextBlock Text="关于" Margin="10,0,0,0"/></StackPanel></Button>
             </StackPanel>
         </Border>
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -107,8 +107,8 @@
                             <ComboBox x:Name="PcEdge" Grid.Column="1" SelectionChanged="EdgeChanged" Margin="0,0,0,8"><ComboBoxItem Content="左" Tag="left"/><ComboBoxItem Content="右" Tag="right"/><ComboBoxItem Content="上" Tag="top"/><ComboBoxItem Content="下" Tag="bottom"/></ComboBox>
                             <TextBlock Grid.Row="1" Text="手机返回电脑的边缘" Style="{StaticResource LabelText}"/>
                             <ComboBox x:Name="PhoneEdge" Grid.Row="1" Grid.Column="1" SelectionChanged="EdgeChanged" Margin="0,0,0,8"><ComboBoxItem Content="左" Tag="left"/><ComboBoxItem Content="右" Tag="right"/><ComboBoxItem Content="上" Tag="top"/><ComboBoxItem Content="下" Tag="bottom"/></ComboBox>
-                            <Grid Grid.Column="2" Grid.RowSpan="3" HorizontalAlignment="Right" Margin="12,0,5,0" Width="294" Height="178">
-                                <Canvas x:Name="DirectionDiagram" Width="294" Height="178">
+                            <Grid Grid.Column="2" Grid.RowSpan="3" HorizontalAlignment="Right" Margin="12,0,5,0" Width="294" Height="220">
+                                <Canvas x:Name="DirectionDiagram" Width="294" Height="220">
                                     <Canvas x:Name="ComputerModel" Width="96" Height="88">
                                         <Border Width="96" Height="66" BorderBrush="#A8B8CB" BorderThickness="6" CornerRadius="6" Background="#F8FBFF"/>
                                         <Border Canvas.Left="37" Canvas.Top="67" Width="23" Height="13" Background="#A8B8CB"/>
@@ -123,7 +123,7 @@
                                     <TextBlock x:Name="ReturnArrow" FontSize="20" Foreground="#D58E18" FontWeight="Bold"/>
                                     <Ellipse x:Name="ExitPoint" Width="7" Height="7" Fill="#0878F8"/>
                                     <Ellipse x:Name="ReturnPoint" Width="7" Height="7" Fill="#D58E18"/>
-                                    <TextBlock x:Name="DirectionCaption" Canvas.Left="2" Canvas.Top="151" Width="290" FontSize="12" Foreground="#67788D" TextAlignment="Center"/>
+                                    <TextBlock x:Name="DirectionCaption" Canvas.Left="2" Canvas.Top="196" Width="290" FontSize="12" Foreground="#67788D" TextAlignment="Center"/>
                                 </Canvas>
                             </Grid>
                             <TextBlock Grid.Row="2" Text="手机指针速度" Style="{StaticResource LabelText}"/>
@@ -148,7 +148,7 @@
                 </StackPanel>
                 <StackPanel x:Name="SettingsPage" Visibility="Collapsed"><TextBlock Text="设置" FontSize="28" FontWeight="Bold" Margin="0,0,0,16"/>
                     <GroupBox Header="  跨屏方向"><StackPanel><TextBlock Text="连接页中的两个边缘选择决定鼠标进入手机和从手机返回电脑的方向。" TextWrapping="Wrap"/>
-                        <TextBlock Text="方向图会根据选择实时更新；返回电脑的边缘由下方说明标注。" Margin="0,8,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
+                        <TextBlock Text="方向图按最近修改的边缘摆放设备，文字标明两端实际边缘。" Margin="0,8,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
                     <GroupBox Header="  输入方式"><TextBlock Text="鼠标移动与键盘通过 ADB 连接手机；左键拖动无法滑动时，可按住 Shift 再拖动。" TextWrapping="Wrap"/></GroupBox>
                 </StackPanel>
                 <StackPanel x:Name="ShortcutsPage" Visibility="Collapsed"><TextBlock Text="快捷键" FontSize="28" FontWeight="Bold" Margin="0,0,0,16"/>
@@ -157,7 +157,7 @@
                 </StackPanel>
                 <StackPanel x:Name="AboutPage" Visibility="Collapsed"><TextBlock Text="关于" FontSize="28" FontWeight="Bold" Margin="0,0,0,16"/>
                     <GroupBox Header="  键鼠跨屏"><StackPanel><TextBlock Text="wotty-Cursor-Leap" FontWeight="Bold" FontSize="19"/>
-                        <TextBlock Text="Windows + Android · ADB 连接" Margin="0,5,0,0"/><TextBlock Text="版本 0.0.55" Margin="0,5,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
+                        <TextBlock Text="Windows + Android · ADB 连接" Margin="0,5,0,0"/><TextBlock Text="版本 0.0.56" Margin="0,5,0,0" Foreground="#6B7B8F"/></StackPanel></GroupBox>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

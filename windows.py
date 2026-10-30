@@ -70,6 +70,9 @@ class App:
         self.capture_lock = threading.Lock()
         self.capture_token = None
         self.capture_finished_at = 0
+        self.image_navigation_enabled = True
+        self.image_navigation_keys = set()
+        self.image_navigation_pending = None
         self.volume_held = {}; self.volume_lock = threading.Lock()
         self.brightness_value = None
         self.drag_start = None
@@ -88,7 +91,9 @@ class App:
         self.pc = tk.StringVar(value='右'); self.phone = tk.StringVar(value='左')
         self.speed = tk.DoubleVar(value=1.0)
         self.cursor_size = tk.IntVar(value=36); self.cursor_color = '#FFFFFF'
-        root.title('手机跨屏'); root.geometry('620x660')
+        root.title('手机跨屏'); root.geometry('620x700')
+        icon_path = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), 'phone-bridge.ico')
+        if os.path.isfile(icon_path): root.iconbitmap(icon_path)
         f = ttk.Frame(root, padding=20); f.pack(fill='both', expand=True)
         ttk.Label(f, text='手机跨屏', font=('Microsoft YaHei UI', 18, 'bold')).pack(anchor='w')
         ttk.Label(f, text='Windows + Android · ADB 连接').pack(anchor='w', pady=(0, 16))
@@ -119,6 +124,9 @@ class App:
             self.speed_value = self.speed.get()
             speed_label.configure(text=f'{self.speed_value:.1f}×')
         self.speed.trace_add('write', update_speed); update_speed()
+        self.image_navigation = tk.BooleanVar(value=self.image_navigation_enabled)
+        ttk.Checkbutton(f, text='左右方向键切图（控制手机时：← 上一张，→ 下一张）',
+                        variable=self.image_navigation, command=self.change_image_navigation).pack(anchor='w', pady=(4, 0))
         self.pc.trace_add('write', lambda *_: setattr(self, 'pc_edge', self.sides[self.pc.get()]))
         self.phone.trace_add('write', lambda *_: setattr(self, 'phone_edge', self.sides[self.phone.get()]))
         ttk.Label(f, text='支持 USB 或无线 ADB；使用手机系统指针').pack(anchor='w', pady=8)
@@ -128,7 +136,7 @@ class App:
         row = ttk.Frame(f); row.pack(fill='x', pady=3)
         ttk.Button(row, text='电脑文字 → 手机', command=self.copy_to_phone).pack(side='left')
         ttk.Label(f, textvariable=self.status).pack(anchor='w')
-        ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 电脑框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动   |   Ctrl + Alt + Esc 返回电脑').pack(anchor='w', pady=12)
+        ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 手机框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动   |   Ctrl + Alt + Esc 返回电脑').pack(anchor='w', pady=12)
         self.mouse_cb = HOOK(self.mouse); self.key_cb = HOOK(self.keyboard)
         module = c.windll.kernel32.GetModuleHandleW(None)
         self.module = module; self.hooks = []
@@ -352,7 +360,9 @@ class App:
                 item = out.get()
                 if item is None: break
                 kind = item['type']
-                if kind == 'move':
+                if kind == 'image_navigation':
+                    self.run_image_navigation(item, generation, touch_pressed or bool(hid.buttons))
+                elif kind == 'move':
                     if touch_pressed:
                         touch_x = max(0, min(self.pw - 1, touch_x + item['dx']))
                         touch_y = max(0, min(self.ph - 1, touch_y + item['dy']))
@@ -426,6 +436,37 @@ class App:
             if touch_pressed:
                 try: touch_bridge.touch(3, touch_x, touch_y, self.pw, self.ph)
                 except (OSError, ValueError): pass
+    def change_image_navigation(self):
+        self.image_navigation_enabled = self.image_navigation.get()
+        if not self.image_navigation_enabled: self.cancel_image_navigation()
+    def cancel_image_navigation(self):
+        if self.image_navigation_pending is not None:
+            self.image_navigation_pending.set()
+    def request_image_navigation(self, vk):
+        if not self.active or not self.running or not self.image_navigation_enabled: return
+        if self.capture_token is not None or self.drag_start is not None: return
+        if self.image_navigation_pending is not None: return
+        bridge = self.clipboard_bridge
+        if not bridge or bridge.closed:
+            self.status.set('切图通道未连接，请稍后重试或重新连接手机'); return
+        token = threading.Event()
+        self.image_navigation_pending = token
+        self.send({'type': 'image_navigation', 'direction': -1 if vk == 0x25 else 1,
+                   'token': token, 'generation': self.generation, 'entry': self.entry_id})
+    def run_image_navigation(self, item, generation, pointer_pressed):
+        token = item['token']
+        try:
+            if token.is_set() or generation != self.generation or item['generation'] != generation: return
+            if not self.running or not self.active or item['entry'] != self.entry_id: return
+            if pointer_pressed or self.drag_start is not None or self.capture_token is not None: return
+            if not self.image_navigation_enabled: return
+            bridge = self.clipboard_bridge
+            if not bridge or bridge.closed: return
+            bridge.swipe_horizontal(item['direction'], self.pw, self.ph, token)
+        finally:
+            self.post_ui(lambda token=token: self.finish_image_navigation(token))
+    def finish_image_navigation(self, token):
+        if self.image_navigation_pending is token: self.image_navigation_pending = None
     def action_worker(self, serial, actions, stop_actions):
         bundled = os.path.join(getattr(sys, '_MEIPASS', ''), 'adb.exe')
         adb = bundled if os.path.isfile(bundled) else 'adb'
@@ -543,6 +584,8 @@ class App:
             self.status.set('电脑剪贴板写入失败：' + str(error))
     def send(self, item):
         if self.running:
+            if item.get('type') in ('down', 'touch_down', 'back', 'android', 'notifications', 'crop'):
+                self.cancel_image_navigation()
             if item.get('type') == 'crop':
                 with self.capture_lock:
                     if self.capture_token is not None or time.monotonic() - self.capture_finished_at < 0.5: return
@@ -562,6 +605,9 @@ class App:
         self.status.set('已复制手机准备的文字到电脑')
     def disconnect(self):
         self.generation += 1; self.connecting = False
+        self.cancel_image_navigation()
+        self.image_navigation_pending = None
+        self.image_navigation_keys.clear()
         with self.capture_lock:
             self.capture_token = None
         if self.video_frames:
@@ -645,6 +691,12 @@ class App:
         self.hooks = [u.SetWindowsHookExW(14, self.mouse_cb, self.module, 0), u.SetWindowsHookExW(13, self.key_cb, self.module, 0)]
         if not all(self.hooks):
             self.remove_hooks(); self.status.set('键鼠监听失败，无法进入手机'); return
+        self.image_navigation_keys.clear()
+        for vk in (0x25, 0x27):
+            self.keys.discard(vk)
+            if u.GetAsyncKeyState(vk) & 0x8000:
+                self.keys.add(vk)
+                self.image_navigation_keys.add(vk)
         self.pc_return = (px, py)
         self.x, self.y = self.phone_position or (self.pw / 2, self.ph / 2)
         self.raw_x, self.raw_y = self.x, self.y
@@ -658,6 +710,8 @@ class App:
         self.raw_x, self.raw_y = point
     def leave(self):
         if not self.active: return
+        self.cancel_image_navigation()
+        self.image_navigation_keys.clear()
         self.drag_start = None
         self.touch_drag = False
         self.active = False; self.send({'type': 'hide', 'x': self.x, 'y': self.y})
@@ -733,10 +787,19 @@ class App:
         d = c.cast(ptr, c.POINTER(Key)).contents
         if d.flags & 0x10: return u.CallNextHookEx(None, code, msg, ptr)
         down = msg in (0x100, 0x104)
+        was_down = d.vk in self.keys
         if down: self.keys.add(d.vk)
         else: self.keys.discard(d.vk)
         if self.active:
             ctrl = any(k in self.keys for k in (0x11, 0xa2, 0xa3)); alt = any(k in self.keys for k in (0x12, 0xa4, 0xa5))
+            if d.vk in self.image_navigation_keys:
+                if not down: self.image_navigation_keys.discard(d.vk)
+                return 1
+            modified = ctrl or alt or any(k in self.keys for k in (0x10, 0xa0, 0xa1, 0x5b, 0x5c))
+            if d.vk in (0x25, 0x27) and down and not was_down and not modified and self.image_navigation_enabled:
+                self.image_navigation_keys.add(d.vk)
+                self.request_image_navigation(d.vk)
+                return 1
             if down and d.vk == 0x1b and ctrl and alt: self.leave()
             elif d.vk == 0x0d:
                 if down and d.vk not in self.shortcut_keys:

@@ -25,6 +25,34 @@ class ClipboardBridge:
         message = struct.pack('>BBQiiHHHII', 2, action, 0xfffffffffffffffe, x, y, width, height, pressure, 0, 0)
         with self.send_lock: self.sock.sendall(message)
 
+    def swipe_horizontal(self, direction, width, height, cancel):
+        """Swipe inside the screen: -1 = previous image, +1 = next image."""
+        if direction not in (-1, 1) or not (2 <= width <= 65535 and 2 <= height <= 65535):
+            raise ValueError('无效的切图方向或屏幕尺寸')
+        if cancel.is_set(): return False
+        start = (width - 1) * (0.75 if direction == 1 else 0.25)
+        end = (width - 1) * (0.25 if direction == 1 else 0.75)
+        x, y = start, (height - 1) * 0.5
+        pressed = False
+        try:
+            pressed = True
+            self.touch(0, x, y, width, height)
+            started = time.monotonic()
+            # A short fling lets the viewer finish the page transition promptly.
+            steps, duration = 5, 0.08
+            for step in range(1, steps + 1):
+                if cancel.wait(max(0, started + step * duration / steps - time.monotonic())):
+                    return False
+                x = start + (end - start) * step / steps
+                self.touch(2, x, y, width, height)
+            self.touch(1, x, y, width, height)
+            pressed = False
+            return True
+        finally:
+            if pressed:
+                try: self.touch(3, x, y, width, height)
+                except (OSError, ValueError): pass
+
     def set_clipboard(self, text):
         data = text.encode('utf-8')
         if len(data) > 262139: raise ValueError('文字过长')
@@ -47,6 +75,7 @@ class ClipboardBridge:
                 if self.process.poll() is not None: raise RuntimeError('手机剪贴板服务已退出')
                 try:
                     self.sock = socket.create_connection(('127.0.0.1', self.port), timeout=0.5)
+                    self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     if self.sock.recv(1) != b'\x00': raise ConnectionError('握手失败')
                     self.sock.settimeout(None)
                     threading.Thread(target=self.receive, daemon=True).start()

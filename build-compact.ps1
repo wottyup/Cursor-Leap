@@ -10,27 +10,28 @@ $adbDir = Split-Path -Parent $adb
 foreach ($file in @('AdbWinApi.dll', 'AdbWinUsbApi.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $adbDir $file))) { throw "ADB directory is missing $file." }
 }
-$output = Join-Path $projectDir 'dist/wotty-Cursor-Leap-lite-v57'
-$work = Join-Path $projectDir 'build/lite-v57'
+$output = Join-Path $projectDir 'dist/wotty-Cursor-Leap-lite-v58'
+$work = Join-Path $projectDir 'build/lite-v58'
+$appOutput = Join-Path $output 'app'
 New-Item -ItemType Directory -Path $work -Force | Out-Null
-& $dotnet publish (Join-Path $projectDir 'desktop/CursorLeap.Desktop.csproj') -c Release -p:DebugType=None -o $output
+& $dotnet publish (Join-Path $projectDir 'desktop/CursorLeap.Desktop.csproj') -c Release -p:DebugType=None -o $appOutput
 if ($LASTEXITCODE -ne 0) { throw 'WPF publish failed.' }
 $adbBinary = $adb + ';.'
 $adbApi = (Join-Path $adbDir 'AdbWinApi.dll') + ';.'
 $adbUsb = (Join-Path $adbDir 'AdbWinUsbApi.dll') + ';.'
 $scrcpy = (Join-Path $projectDir 'scrcpy-server-5.0.1.apk') + ';.'
 $ErrorActionPreference = 'Continue'
-& python -m PyInstaller --noconfirm --onedir --console --name CursorLeapEngine --exclude-module numpy --exclude-module PIL.AvifImagePlugin --exclude-module PIL.WebPImagePlugin --exclude-module PIL.ImageCms --exclude-module PIL.ImageTk --exclude-module PIL._imagingmath --add-binary $adbBinary --add-binary $adbApi --add-binary $adbUsb --add-data $scrcpy --distpath $output --workpath (Join-Path $work 'work') --specpath (Join-Path $work 'spec') (Join-Path $projectDir 'windows.py')
+& python -m PyInstaller --noconfirm --onedir --console --name CursorLeapEngine --exclude-module numpy --exclude-module PIL.AvifImagePlugin --exclude-module PIL.WebPImagePlugin --exclude-module PIL.ImageCms --exclude-module PIL.ImageTk --exclude-module PIL._imagingmath --add-binary $adbBinary --add-binary $adbApi --add-binary $adbUsb --add-data $scrcpy --distpath $appOutput --workpath (Join-Path $work 'work') --specpath (Join-Path $work 'spec') (Join-Path $projectDir 'windows.py')
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'Control engine build failed.' }
-$installer = Join-Path $projectDir 'build/dependencies/ndp48-offline.exe'
-if (-not (Test-Path -LiteralPath $installer)) {
-    New-Item -ItemType Directory -Path (Split-Path -Parent $installer) -Force | Out-Null
-    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/?linkid=2088631' -OutFile $installer
-}
-$signature = Get-AuthenticodeSignature -LiteralPath $installer
-if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'The .NET Framework installer signature is invalid.' }
-$dependencyDir = Join-Path $output 'runtime'
-New-Item -ItemType Directory -Path $dependencyDir -Force | Out-Null
-Copy-Item -LiteralPath $installer -Destination (Join-Path $dependencyDir 'NET-Framework-4.8-offline.exe') -Force
+$gcc = Get-Command gcc -ErrorAction SilentlyContinue
+$windres = Get-Command windres -ErrorAction SilentlyContinue
+if (-not $gcc -or -not $windres) { throw 'MinGW gcc and windres are required to build the launcher.' }
+$resource = Join-Path $work 'launcher-res.o'
+& $windres -i (Join-Path $projectDir 'launcher/launcher.rc') -o $resource
+if ($LASTEXITCODE -ne 0) { throw 'Launcher icon build failed.' }
+& $gcc -municode -mwindows -finput-charset=UTF-8 -static -Os (Join-Path $projectDir 'launcher/launcher.c') $resource -o (Join-Path $output 'wotty-Cursor-Leap.exe') -ladvapi32 -lshell32 -luser32
+if ($LASTEXITCODE -ne 0) { throw 'Launcher build failed.' }
+$scriptText = [System.IO.File]::ReadAllText((Join-Path $projectDir 'launcher/install-runtime.ps1'), [System.Text.Encoding]::UTF8)
+[System.IO.File]::WriteAllText((Join-Path $output 'install-runtime.ps1'), $scriptText, [System.Text.UTF8Encoding]::new($true))
 Write-Output "Release directory: $output"

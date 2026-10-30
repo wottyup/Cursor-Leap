@@ -8,13 +8,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <AssemblyName>wotty-Cursor-Leap</AssemblyName>
-    <ApplicationIcon>Assets/phone-bridge.ico</ApplicationIcon>
+    <ApplicationIcon>../resources/a71e4c9b/logo.ico</ApplicationIcon>
     <Version>0.0.60</Version>
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="Assets/phone-bridge-icon.png" />
-    <Resource Include="Assets/phone-bridge.ico" />
+    <Resource Include="../resources/a71e4c9b/logo.png" Link="Assets/phone-bridge-icon.png" />
+    <Resource Include="../resources/a71e4c9b/logo.ico" Link="Assets/phone-bridge.ico" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Web" />
     <Reference Include="System.Management" />

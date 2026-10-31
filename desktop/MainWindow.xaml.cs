@@ -31,7 +31,7 @@ public partial class MainWindow : Window
         _speedTimer.Tick += (_, _) => { _speedTimer.Stop(); Send(new { command = "speed", value = SpeedSlider.Value }); };
         UpdateDirectionDiagram();
         DisconnectButton.IsEnabled = false;
-        Closed += (_, _) => { _closing = true; StopEngine(); };
+        Closing += (_, _) => { _closing = true; StopEngine(); };
         ContentRendered += (_, _) => StartEngine();
     }
 
@@ -90,7 +90,7 @@ public partial class MainWindow : Window
         try
         {
             Send(new { command = "close" });
-            if (_engine is { HasExited: false } && !_engine.WaitForExit(1500)) KillProcessTree(_engine.Id);
+            if (_engine is { HasExited: false } && !_engine.WaitForExit(300)) KillProcessTree(_engine.Id);
         }
         catch (InvalidOperationException) { }
         catch (System.IO.IOException) { }

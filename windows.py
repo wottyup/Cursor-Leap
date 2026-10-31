@@ -69,6 +69,7 @@ class App:
         self.clone_port = None
         self.clone_last_text = ''
         self.clone_adb = None
+        self.clone_user = None
         self.video_frames = None
         self.capture_lock = threading.Lock()
         self.capture_token = None
@@ -173,8 +174,12 @@ class App:
     def post_ui(self, callback):
         self.ui_queue.put(callback)
     def poll_ui(self):
-        while not self.ui_queue.empty():
-            self.ui_queue.get_nowait()()
+        for _ in range(32):
+            try: callback = self.ui_queue.get_nowait()
+            except queue.Empty: break
+            try: callback()
+            except Exception as error:
+                self.status.set('操作失败：' + str(error))
         if not self.closing: self.root.after(20, self.poll_ui)
     def poll_edge(self):
         if self.running and not self.active:
@@ -256,14 +261,19 @@ class App:
         except tk.TclError: value = ''
         if not value:
             self.status.set('电脑剪贴板没有文字'); return
-        try:
-            if self.clone_port:
-                self.clone_request({'type': 'clipboard_set', 'value': value})
-                self.status.set('文字已送到分身 App，请在 App 中点击放入手机剪贴板')
-            else:
-                self.clipboard_bridge.set_clipboard(value)
-                self.status.set('文字已送到手机剪贴板')
-        except (OSError, ValueError) as error: self.status.set('发送文字失败：' + str(error))
+        generation = self.generation
+        def work():
+            try:
+                if self.clone_port:
+                    self.clone_request({'type': 'clipboard_set', 'value': value})
+                    message = '文字已送到分身 App，请在 App 中点击放入手机剪贴板'
+                else:
+                    self.clipboard_bridge.set_clipboard(value)
+                    message = '文字已送到手机剪贴板'
+            except (OSError, ValueError, TimeoutError) as error:
+                message = '发送文字失败：' + str(error)
+            self.post_ui(lambda: self.status.set(message) if generation == self.generation else None)
+        threading.Thread(target=work, daemon=True).start()
     @staticmethod
     def read_windows_clipboard():
         win32clipboard.OpenClipboard()
@@ -406,40 +416,42 @@ class App:
                     with socket.create_connection(('127.0.0.1', port), timeout=0.6): break
                 except OSError: time.sleep(0.15)
             else: raise TimeoutError('分身手机服务未响应')
-            self.post_ui(lambda: self.clone_started(port, generation))
+            self.post_ui(lambda: self.clone_started(port, user, generation))
         except Exception as error:
             if port:
                 try: subprocess.run([adb, '-s', serial, 'forward', '--remove', 'tcp:' + str(port)], capture_output=True, timeout=3, creationflags=0x08000000)
                 except OSError: pass
             message = str(error)
             self.post_ui(lambda: self.status.set('分身文字通道不可用：' + message) if generation == self.generation else None)
-    def clone_started(self, port, generation):
+    def clone_started(self, port, user, generation):
         if generation != self.generation or not self.running: return
         self.clone_port = port
         self.clone_last_text = ''
         self.clone_adb = self.hid.adb if self.hid else 'adb'
+        self.clone_user = user
         threading.Thread(target=self.poll_clone_clipboard, args=(generation,), daemon=True).start()
     def restart_clone_service(self, generation):
         if generation != self.generation or not self.running or not self.serial: return
         try:
-            adb = self.hid.adb if self.hid else 'adb'
-            result = subprocess.run([adb, '-s', self.serial, 'shell', 'am', 'get-current-user'], capture_output=True, text=True, timeout=5, creationflags=0x08000000)
-            if result.returncode or result.stdout.strip() == '0': return
-            subprocess.run([adb, '-s', self.serial, 'shell', 'am', 'start-foreground-service', '--user', result.stdout.strip(), '-n', 'com.phonebridge/.CursorService'], capture_output=True, timeout=6, creationflags=0x08000000)
+            adb = self.clone_adb or 'adb'
+            subprocess.run([adb, '-s', self.serial, 'shell', 'am', 'start-foreground-service', '--user', str(self.clone_user), '-n', 'com.phonebridge/.CursorService'], capture_output=True, timeout=4, creationflags=0x08000000)
         except (OSError, subprocess.TimeoutExpired): pass
     def poll_clone_clipboard(self, generation):
         retry_at = 0
+        failures = 0
         while generation == self.generation and self.running and self.clone_port:
             try:
                 value = self.clone_request({'type': 'clipboard_take'})
+                failures = 0
                 if value and value != self.clone_last_text:
                     self.clone_last_text = value
                     self.post_ui(lambda value=value: self.set_pc_clipboard(value) if generation == self.generation else None)
             except (OSError, ValueError, ConnectionError):
-                if time.monotonic() >= retry_at:
-                    retry_at = time.monotonic() + 5
+                failures += 1
+                if failures >= 3 and time.monotonic() >= retry_at:
+                    retry_at = time.monotonic() + 15
                     self.restart_clone_service(generation)
-            time.sleep(0.7)
+            time.sleep(0.7 if failures == 0 else min(5, failures))
     def connection_failed(self, generation, error):
         if generation != self.generation: return
         self.connecting = False; self.status.set('连接失败')
@@ -736,6 +748,7 @@ class App:
             self.clone_port = None
             adb = self.clone_adb or 'adb'
             self.clone_adb = None
+            self.clone_user = None
             threading.Thread(target=lambda: subprocess.run([adb, '-s', serial, 'forward', '--remove', 'tcp:' + str(port)], capture_output=True, timeout=3, creationflags=0x08000000), daemon=True).start()
         with self.volume_lock: self.volume_held.clear()
         self.leave()

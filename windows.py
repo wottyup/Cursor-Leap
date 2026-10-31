@@ -72,6 +72,7 @@ class App:
         self.capture_finished_at = 0
         self.image_navigation_enabled = True
         self.image_navigation_keys = set()
+        self.paste_key_held = False
         self.image_navigation_pending = None
         self.volume_held = {}; self.volume_lock = threading.Lock()
         self.brightness_value = None
@@ -415,6 +416,16 @@ class App:
                 elif kind == 'back': self.actions.put_nowait({'type': 'android', 'code': 4})
                 elif kind == 'scroll': hid.mouse(hid.x, hid.y, self.pw, self.ph, wheel=1 if item['delta'] > 0 else -1)
                 elif kind == 'key': hid.keyboard(item['vk'], item['down'])
+                elif kind == 'paste':
+                    try:
+                        bridge = self.clipboard_bridge
+                        if not bridge or bridge.closed: raise OSError('手机剪贴板通道未连接')
+                        value = self.read_windows_clipboard()
+                        if not value: raise ValueError('电脑剪贴板没有文字')
+                        bridge.set_clipboard(value, wait=True, paste=True)
+                    except Exception as error:
+                        message = str(error)
+                        self.post_ui(lambda message=message: self.status.set('同步粘贴失败：' + message))
                 elif kind == 'confirm':
                     hid.keyboard(0x0d, True)
                     hid.keyboard(0x0d, False)
@@ -819,6 +830,13 @@ class App:
         else: self.keys.discard(d.vk)
         if self.active:
             ctrl = any(k in self.keys for k in (0x11, 0xa2, 0xa3)); alt = any(k in self.keys for k in (0x12, 0xa4, 0xa5))
+            if d.vk == 0x56 and self.paste_key_held:
+                if not down: self.paste_key_held = False
+                return 1
+            if d.vk == 0x56 and down and not was_down and ctrl and not alt:
+                self.paste_key_held = True
+                self.send({'type': 'paste'})
+                return 1
             if d.vk in self.image_navigation_keys:
                 if not down: self.image_navigation_keys.discard(d.vk)
                 return 1

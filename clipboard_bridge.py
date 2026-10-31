@@ -16,6 +16,9 @@ class ClipboardBridge:
         self.process = self.sock = self.port = None
         self.closed = False
         self.send_lock = threading.Lock()
+        self.ack_lock = threading.Lock()
+        self.acks = {}
+        self.next_sequence = 0
 
     def touch(self, action, x, y, width, height):
         if self.closed or not self.sock: raise OSError('触摸控制通道未连接')
@@ -53,11 +56,22 @@ class ClipboardBridge:
                 try: self.touch(3, x, y, width, height)
                 except (OSError, ValueError): pass
 
-    def set_clipboard(self, text):
+    def set_clipboard(self, text, wait=False, paste=False):
         data = text.encode('utf-8')
         if len(data) > 262139: raise ValueError('文字过长')
-        with self.send_lock:
-            self.sock.sendall(struct.pack('>BQB I', 9, 0, 0, len(data)) + data)
+        event = threading.Event() if wait else None
+        with self.ack_lock:
+            self.next_sequence += 1
+            sequence = self.next_sequence if wait else 0
+            if event: self.acks[sequence] = event
+        try:
+            with self.send_lock:
+                if self.closed or not self.sock: raise OSError('手机剪贴板通道未连接')
+                self.sock.sendall(struct.pack('>BQBI', 9, sequence, int(paste), len(data)) + data)
+            if event and not event.wait(2): raise TimeoutError('手机剪贴板同步超时')
+        finally:
+            if event:
+                with self.ack_lock: self.acks.pop(sequence, None)
 
     def start(self):
         try:
@@ -104,7 +118,10 @@ class ClipboardBridge:
                     length = struct.unpack('>I', self.read_exact(4))[0]
                     if length > 262139: raise ValueError('剪贴板数据过长')
                     self.on_text(self.read_exact(length).decode('utf-8'))
-                elif kind == 1: self.read_exact(8)
+                elif kind == 1:
+                    sequence = struct.unpack('>Q', self.read_exact(8))[0]
+                    with self.ack_lock: event = self.acks.get(sequence)
+                    if event: event.set()
                 elif kind == 2:
                     self.read_exact(2)
                     self.read_exact(struct.unpack('>H', self.read_exact(2))[0])

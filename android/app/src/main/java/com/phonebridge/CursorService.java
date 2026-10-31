@@ -67,10 +67,11 @@ public class CursorService extends Service {
                             out.println(new JSONObject().put("type", "clipboard").put("value", takeClipboard()).toString());
                         } else if (cmd.optString("type").equals("clipboard_set")) {
                             getSharedPreferences("bridge", MODE_PRIVATE).edit().putString("incoming_clipboard", cmd.optString("value")).commit();
+                            out.println(new JSONObject().put("type", "ack").toString());
                         } else main.post(() -> apply(cmd));
                     }
                 } catch (Exception ignored) { }
-                main.post(this::hide);
+                if (cursor != null || focus != null) main.post(this::hide);
             }
         } catch (Exception ignored) { }
     }

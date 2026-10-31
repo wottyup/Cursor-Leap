@@ -71,6 +71,8 @@ class App:
         self.clone_last_text = ''
         self.clone_adb = None
         self.clone_user = None
+        self.clone_socket = None
+        self.clone_socket_lock = threading.Lock()
         self.video_frames = None
         self.capture_lock = threading.Lock()
         self.capture_token = None
@@ -299,19 +301,25 @@ class App:
         finally: win32clipboard.CloseClipboard()
     def clone_request(self, command):
         if not self.clone_port: raise OSError('分身文字通道未连接')
-        with socket.create_connection(('127.0.0.1', self.clone_port), timeout=2) as connection:
-            connection.settimeout(2)
-            connection.sendall((json.dumps(command, ensure_ascii=False) + NL).encode('utf-8'))
-            if command['type'] in ('clipboard_get', 'clipboard_take'):
+        with self.clone_socket_lock:
+            try:
+                if self.clone_socket is None:
+                    self.clone_socket = socket.create_connection(('127.0.0.1', self.clone_port), timeout=1)
+                    self.clone_socket.settimeout(1)
+                self.clone_socket.sendall((json.dumps(command, ensure_ascii=False) + NL).encode('utf-8'))
                 line = bytearray()
                 while not line.endswith(bytes([10])):
-                    chunk = connection.recv(4096)
+                    chunk = self.clone_socket.recv(4096)
                     if not chunk or len(line) + len(chunk) > 1000000: raise ConnectionError('分身文字响应无效')
                     line.extend(chunk)
-                return json.loads(line.decode('utf-8')).get('value', '')
-            else:
-                connection.shutdown(socket.SHUT_WR)
-                connection.recv(1)
+                response = json.loads(line.decode('utf-8'))
+                if response.get('type') == 'error': raise RuntimeError(response.get('message', '分身文字操作失败'))
+                return response.get('value', '')
+            except Exception:
+                if self.clone_socket:
+                    self.clone_socket.close()
+                    self.clone_socket = None
+                raise
     def copy_from_phone(self):
         if not self.overlay:
             self.status.set('剪贴板同步需要手机端悬浮服务，请在手机 App 中开启悬浮指针'); return
@@ -444,6 +452,7 @@ class App:
     def clone_started(self, port, user, generation):
         if generation != self.generation or not self.running: return
         self.clone_port = port
+        self.clone_socket = None
         self.clone_last_text = ''
         self.clone_adb = self.hid.adb if self.hid else 'adb'
         self.clone_user = user
@@ -778,6 +787,9 @@ class App:
         if self.clone_port and self.serial:
             port, serial = self.clone_port, self.serial
             self.clone_port = None
+            if self.clone_socket:
+                self.clone_socket.close()
+                self.clone_socket = None
             adb = self.clone_adb or 'adb'
             self.clone_adb = None
             self.clone_user = None

@@ -53,7 +53,7 @@ class HidBackend:
         self.write({'id': 1, 'command': 'report', 'report': [buttons, 0, 0, 0]})
     def cursor_position(self):
         try:
-            result = subprocess.run([self.adb, '-s', self.serial, 'shell', 'dumpsys', 'input'], capture_output=True, text=True, timeout=2, creationflags=0x08000000)
+            result = subprocess.run([self.adb, '-s', self.serial, 'shell', 'dumpsys', 'input'], capture_output=True, text=True, timeout=0.6, creationflags=0x08000000)
         except (subprocess.TimeoutExpired, OSError): return None
         if result.returncode: return None
         events = []

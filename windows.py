@@ -30,6 +30,7 @@ class CommandQueue:
             if item is not None and item.get('type') == 'move' and self.items and self.items[-1] is not None and self.items[-1].get('type') == 'move':
                 self.items[-1]['dx'] += item['dx']
                 self.items[-1]['dy'] += item['dy']
+                self.items[-1]['queued_at'] = item.get('queued_at', time.monotonic())
             else:
                 if len(self.items) >= 256: raise queue.Full
                 self.items.append(item)
@@ -87,6 +88,11 @@ class App:
         self.raw_ready = False; self.raw_hwnd = None; self.raw_old_proc = None
         self.raw_x = self.raw_y = 0
         self.touch_drag = False
+        self.sender_pending_since = None
+        self.sender_pending_kind = None
+        self.sender_progress_at = time.monotonic()
+        self.last_raw_move_at = None
+        self.input_cooldown_until = 0
         self.ui_queue = queue.SimpleQueue(); self.closing = False
         self.pc_edge = 'right'; self.phone_edge = 'left'; self.speed_value = 1.0
         self.width, self.height = u.GetSystemMetrics(0), u.GetSystemMetrics(1)
@@ -145,7 +151,7 @@ class App:
         self.mouse_cb = HOOK(self.mouse); self.key_cb = HOOK(self.keyboard)
         module = c.windll.kernel32.GetModuleHandleW(None)
         self.module = module; self.hooks = []
-        root.protocol('WM_DELETE_WINDOW', self.close); root.after(20, self.poll_ui); root.after(20, self.poll_edge); root.after(50, self.refresh)
+        root.protocol('WM_DELETE_WINDOW', self.close); root.after(20, self.poll_ui); root.after(20, self.poll_edge); root.after(100, self.poll_sender); root.after(50, self.refresh)
         root.after(50, self.setup_raw_input)
     def setup_raw_input(self):
         self.raw_hwnd = u.GetParent(self.root.winfo_id()) or self.root.winfo_id()
@@ -181,6 +187,18 @@ class App:
             except Exception as error:
                 self.status.set('操作失败：' + str(error))
         if not self.closing: self.root.after(20, self.poll_ui)
+    def poll_sender(self):
+        if self.active and self.sender_pending_since is not None and time.monotonic() - self.sender_pending_since > 1.2:
+            self.release_stalled_input('手机输入通道无响应，已断开并返回电脑')
+        elif self.active and self.last_raw_move_at is not None and time.monotonic() - self.last_raw_move_at < 1.5 and time.monotonic() - self.sender_progress_at > 2.5:
+            self.release_stalled_input('手机鼠标停止响应，已断开并返回电脑')
+        if not self.closing: self.root.after(100, self.poll_sender)
+    def release_stalled_input(self, message):
+        self.active = False
+        self.remove_hooks()
+        self.input_cooldown_until = time.monotonic() + 5
+        self.disconnect()
+        self.status.set(message)
     def poll_edge(self):
         if self.running and not self.active:
             point = w.POINT()
@@ -189,7 +207,7 @@ class App:
                 if self.last:
                     lx, ly = self.last
                     side = self.pc_edge
-                    if (side == 'left' and px <= 0 and px < lx or side == 'right' and px >= self.width - 1 and px > lx or side == 'top' and py <= 0 and py < ly or side == 'bottom' and py >= self.height - 1 and py > ly):
+                    if time.monotonic() >= self.input_cooldown_until and (side == 'left' and px <= 0 and px < lx or side == 'right' and px >= self.width - 1 and px > lx or side == 'top' and py <= 0 and py < ly or side == 'bottom' and py >= self.height - 1 and py > ly):
                         self.enter(px, py)
                 self.last = (px, py)
         if not self.closing: self.root.after(12, self.poll_edge)
@@ -440,6 +458,9 @@ class App:
         retry_at = 0
         failures = 0
         while generation == self.generation and self.running and self.clone_port:
+            if self.active:
+                time.sleep(0.5)
+                continue
             try:
                 value = self.clone_request({'type': 'clipboard_take'})
                 failures = 0
@@ -465,6 +486,12 @@ class App:
                 item = out.get()
                 if item is None: break
                 kind = item['type']
+                if kind == 'move' and self.active and time.monotonic() - item.get('queued_at', time.monotonic()) > 0.8:
+                    self.post_ui(lambda: self.lost(generation))
+                    break
+                if kind in ('enter', 'move', 'down', 'up', 'key', 'scroll'):
+                    self.sender_pending_since = time.monotonic()
+                    self.sender_pending_kind = kind
                 if kind == 'image_navigation':
                     self.run_image_navigation(item, generation, touch_pressed or bool(hid.buttons))
                 elif kind == 'move':
@@ -490,9 +517,6 @@ class App:
                     self.post_ui(lambda point=point, entry=item['entry']: self.finish_edge_probe(generation, entry, point))
                 elif kind == 'enter':
                     hid.enter(item['x'], item['y'], self.pw, self.ph)
-                    point = hid.cursor_position()
-                    if point is not None:
-                        self.post_ui(lambda point=point, entry=item['entry']: self.sync_entry_position(generation, entry, point))
                 elif kind == 'down': hid.button(1)
                 elif kind == 'up': hid.button(0)
                 elif kind == 'touch_swipe':
@@ -549,9 +573,15 @@ class App:
                     if self.overlay:
                         try: self.overlay.sendall((json.dumps({'type': 'hide'}) + NL).encode())
                         except OSError: self.overlay = None
+                if kind in ('enter', 'move', 'down', 'up', 'key', 'scroll'):
+                    self.sender_pending_since = None
+                    self.sender_pending_kind = None
+                    self.sender_progress_at = time.monotonic()
         except (OSError, ValueError):
             self.post_ui(lambda: self.lost(generation))
         finally:
+            self.sender_pending_since = None
+            self.sender_pending_kind = None
             if touch_pressed:
                 try: touch_bridge.touch(3, touch_x, touch_y, self.pw, self.ph)
                 except (OSError, ValueError): pass
@@ -732,6 +762,8 @@ class App:
         self.status.set('已复制手机准备的文字到电脑')
     def disconnect(self):
         self.generation += 1; self.connecting = False
+        self.sender_pending_since = None
+        self.sender_pending_kind = None
         self.cancel_image_navigation()
         self.image_navigation_pending = None
         self.image_navigation_keys.clear()
@@ -836,6 +868,10 @@ class App:
         self.x, self.y = self.phone_position or (self.pw / 2, self.ph / 2)
         self.raw_x, self.raw_y = self.x, self.y
         self.entry_id += 1; self.exit_probe = False; self.entry_moved = False; self.edge_failures = 0; self.edge_probe_at = 0
+        self.sender_pending_since = time.monotonic()
+        self.sender_pending_kind = 'enter'
+        self.sender_progress_at = time.monotonic()
+        self.last_raw_move_at = None
         self.active = True
         self.send({'type': 'enter', 'x': self.x, 'y': self.y, 'entry': self.entry_id})
         self.status.set('正在控制手机 · Ctrl + Alt + Esc 返回')
@@ -850,6 +886,9 @@ class App:
         self.drag_start = None
         self.touch_drag = False
         self.active = False; self.send({'type': 'hide', 'x': self.x, 'y': self.y})
+        self.remove_hooks()
+        self.sender_pending_since = None
+        self.sender_pending_kind = None
         self.phone_position = (self.x, self.y)
         x, y = self.pc_return or self.anchor
         self.last = (x, y)
@@ -906,13 +945,14 @@ class App:
         return u.CallNextHookEx(None, code, msg, ptr)
     def raw_move(self, mx, my):
         if not self.active: return
+        self.last_raw_move_at = time.monotonic()
         dx, dy = mx * self.speed_value, my * self.speed_value
         self.entry_moved = True
         nx, ny = self.raw_x + dx, self.raw_y + dy
         side = self.phone_edge
         self.x, self.y = max(0, min(self.pw - 1, nx)), max(0, min(self.ph - 1, ny))
         self.raw_x, self.raw_y = self.x, self.y
-        self.send({'type': 'move', 'dx': dx, 'dy': dy})
+        self.send({'type': 'move', 'dx': dx, 'dy': dy, 'queued_at': time.monotonic()})
         beyond = (side == 'left' and nx < 0 and dx < 0 or side == 'right' and nx >= self.pw and dx > 0 or side == 'top' and ny < 0 and dy < 0 or side == 'bottom' and ny >= self.ph and dy > 0)
         if beyond and not self.exit_probe and self.drag_start is None and time.monotonic() - self.edge_probe_at >= 0.2:
             self.exit_probe = True; self.edge_probe_at = time.monotonic()

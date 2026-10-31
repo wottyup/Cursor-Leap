@@ -63,6 +63,8 @@ public class CursorService extends Service {
                         JSONObject cmd = new JSONObject(line);
                         if (cmd.optString("type").equals("clipboard_get")) {
                             out.println(new JSONObject().put("type", "clipboard").put("value", getClipboard()).toString());
+                        } else if (cmd.optString("type").equals("clipboard_take")) {
+                            out.println(new JSONObject().put("type", "clipboard").put("value", takeClipboard()).toString());
                         } else if (cmd.optString("type").equals("clipboard_set")) {
                             getSharedPreferences("bridge", MODE_PRIVATE).edit().putString("incoming_clipboard", cmd.optString("value")).commit();
                         } else main.post(() -> apply(cmd));
@@ -97,6 +99,12 @@ public class CursorService extends Service {
         String fromPhone = prefs.getString("clipboard", "");
         if (!fromPhone.isEmpty()) return fromPhone;
         return prefs.getString("incoming_clipboard", "");
+    }
+    private String takeClipboard() {
+        android.content.SharedPreferences prefs = getSharedPreferences("bridge", MODE_PRIVATE);
+        String value = prefs.getString("clipboard", "");
+        if (!value.isEmpty()) prefs.edit().remove("clipboard").commit();
+        return value;
     }
     private void showFocus(int centerX, int centerY) {
         hideFocus();

@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
             if (data == null || data.getItemCount() == 0) { status.setText("手机剪贴板没有文字"); return; }
             CharSequence value = data.getItemAt(0).coerceToText(this);
             getSharedPreferences("bridge", MODE_PRIVATE).edit().putString("clipboard", value == null ? "" : value.toString()).apply();
-            status.setText("已准备手机文字，可在电脑端点击“手机文字 → 电脑”");
+            status.setText("文字已准备，电脑连接后自动同步");
         });
         root.addView(copy);
         Button paste = new Button(this);

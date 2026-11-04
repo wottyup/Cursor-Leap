@@ -56,7 +56,7 @@ class HidBackend:
         self.write({'id': 1, 'command': 'report', 'report': [buttons, 0, 0, 0]})
     def cursor_position(self):
         try:
-            result = subprocess.run([self.adb, '-s', self.serial, 'shell', 'dumpsys', 'input'], capture_output=True, text=True, timeout=0.6, creationflags=0x08000000)
+            result = subprocess.run([self.adb, '-s', self.serial, 'shell', 'dumpsys', 'input'], capture_output=True, text=True, timeout=1.5, creationflags=0x08000000)
         except (subprocess.TimeoutExpired, OSError): return None
         if result.returncode: return None
         events = []
@@ -67,7 +67,7 @@ class HidBackend:
             if match and age: events.append((int(age[1]), float(match[1]), float(match[2])))
         if not events: return None
         age, x, y = min(events)
-        return (x, y) if age <= 1000 else None
+        return (x, y) if age <= 10000 else None
     def enter(self, x, y, width, height):
         self.buttons = 0
         self.x, self.y = x, y

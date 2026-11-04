@@ -89,6 +89,7 @@ class App:
         self.edge_failures = 0; self.edge_probe_at = 0
         self.raw_ready = False; self.raw_hwnd = None; self.raw_old_proc = None
         self.raw_x = self.raw_y = 0
+        self.moving_toward_exit = False
         self.touch_drag = False
         self.sender_pending_since = None
         self.sender_pending_kind = None
@@ -533,8 +534,7 @@ class App:
                     if touch_pressed: touch_bridge.touch(1, touch_x, touch_y, self.pw, self.ph)
                     touch_pressed = False
                 elif kind == 'edge_probe':
-                    point = hid.cursor_position()
-                    self.post_ui(lambda point=point, entry=item['entry']: self.finish_edge_probe(generation, entry, point))
+                    threading.Thread(target=self.query_edge_position, args=(hid, generation, item['entry']), daemon=True).start()
                 elif kind == 'enter':
                     hid.enter(item['x'], item['y'], self.pw, self.ph)
                 elif kind == 'down': hid.button(1)
@@ -883,6 +883,7 @@ class App:
         self.x, self.y = self.phone_position or (self.pw / 2, self.ph / 2)
         self.raw_x, self.raw_y = self.x, self.y
         self.entry_id += 1; self.exit_probe = False; self.entry_moved = False; self.edge_failures = 0; self.edge_probe_at = 0
+        self.moving_toward_exit = False
         self.sender_pending_since = time.monotonic()
         self.sender_pending_kind = 'enter'
         self.sender_progress_at = time.monotonic()
@@ -908,15 +909,17 @@ class App:
         x, y = self.pc_return or self.anchor
         self.last = (x, y)
         self.post_ui(self.finish_leave)
+    def query_edge_position(self, hid, generation, entry):
+        point = hid.cursor_position()
+        self.post_ui(lambda: self.finish_edge_probe(generation, entry, point))
     def finish_edge_probe(self, generation, entry, point):
         if generation != self.generation or entry != self.entry_id or not self.active: return
         self.exit_probe = False
+        if not self.moving_toward_exit or self.drag_start is not None: return
         if point is None:
             self.edge_failures += 1
             if self.edge_failures >= 3 and self.drag_start is None:
                 self.leave()
-            else:
-                self.status.set('无法读取手机指针位置，继续向边缘移动可返回电脑')
             return
         self.edge_failures = 0
         x, y = point; side = self.phone_edge
@@ -966,6 +969,7 @@ class App:
         nx, ny = self.raw_x + dx, self.raw_y + dy
         side = self.phone_edge
         self.x, self.y = max(0, min(self.pw - 1, nx)), max(0, min(self.ph - 1, ny))
+        self.moving_toward_exit = (side == 'left' and dx < 0 or side == 'right' and dx > 0 or side == 'top' and dy < 0 or side == 'bottom' and dy > 0)
         self.raw_x, self.raw_y = self.x, self.y
         self.send({'type': 'move', 'dx': dx, 'dy': dy, 'queued_at': time.monotonic()})
         beyond = (side == 'left' and nx < 0 and dx < 0 or side == 'right' and nx >= self.pw and dx > 0 or side == 'top' and ny < 0 and dy < 0 or side == 'bottom' and ny >= self.ph and dy > 0)

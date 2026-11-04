@@ -2,6 +2,7 @@ import ctypes as c
 from ctypes import wintypes as w
 import io, json, os, queue, socket, struct, subprocess, sys, tempfile, threading, time
 from PIL import Image
+from screenshot_codec import save_dib_png
 import win32clipboard
 from collections import deque
 from hid_backend import HidBackend
@@ -1046,12 +1047,12 @@ def run_bridge():
     app.status.trace_add('write', lambda *_: emit({'type': 'status', 'text': app.status.get()}))
     def save_screenshot(dib):
         try:
-            image = Image.open(io.BytesIO(b'BM' + struct.pack('<IHHI', len(dib) + 14, 0, 0, 14) + dib))
             output = os.path.join(tempfile.gettempdir(), f'cursor-leap-{time.monotonic_ns()}.png')
-            image.save(output)
+            save_dib_png(dib, output)
             app.emit_bridge({'type': 'screenshot', 'path': output})
         except (OSError, ValueError) as error:
-            app.post_ui(lambda: app.status.set('截图转换失败：' + str(error)))
+            message = str(error)
+            app.post_ui(lambda: app.status.set('截图转换失败：' + message))
     app.set_image_clipboard = save_screenshot
     def command(message):
         try: name = message.get('command')

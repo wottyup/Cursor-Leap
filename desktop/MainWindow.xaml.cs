@@ -19,6 +19,10 @@ public partial class MainWindow : Window
     private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
     private bool _engineReady;
     private bool _closing;
+    private bool _exitRequested;
+    private bool _trayHintShown;
+    private System.Windows.Forms.NotifyIcon? _trayIcon;
+    private System.Drawing.Icon? _trayImage;
     private readonly DispatcherTimer _speedTimer;
     private ComboBox? _diagramChanged;
 
@@ -31,8 +35,59 @@ public partial class MainWindow : Window
         _speedTimer.Tick += (_, _) => { _speedTimer.Stop(); Send(new { command = "speed", value = SpeedSlider.Value }); };
         UpdateDirectionDiagram();
         DisconnectButton.IsEnabled = false;
-        Closing += (_, _) => { _closing = true; StopEngine(); };
+        InitializeTray();
+        Application.Current.SessionEnding += (_, _) => _exitRequested = true;
+        Closing += (_, e) =>
+        {
+            if (!_exitRequested)
+            {
+                e.Cancel = true;
+                Hide();
+                if (!_trayHintShown && _trayIcon != null)
+                {
+                    _trayHintShown = true;
+                    _trayIcon.ShowBalloonTip(3000, "键鼠跨屏仍在运行", "双击托盘图标显示窗口；右键选择“退出”可关闭程序。", System.Windows.Forms.ToolTipIcon.Info);
+                }
+                return;
+            }
+            _closing = true;
+            _speedTimer.Stop();
+            StopEngine();
+        };
+        Closed += (_, _) =>
+        {
+            if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.ContextMenuStrip?.Dispose(); _trayIcon.Dispose(); }
+            _trayImage?.Dispose();
+        };
         ContentRendered += (_, _) => StartEngine();
+    }
+
+    private void InitializeTray()
+    {
+        var resource = Application.GetResourceStream(new Uri("pack://application:,,,/wotty-Cursor-Leap;component/Assets/phone-bridge.ico"));
+        if (resource == null) throw new InvalidOperationException("缺少托盘图标资源");
+        using (resource.Stream)
+        using (var icon = new System.Drawing.Icon(resource.Stream))
+            _trayImage = (System.Drawing.Icon)icon.Clone();
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        menu.Items.Add("显示窗口", null, (_, _) => Dispatcher.BeginInvoke(new Action(RestoreFromTray)));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("退出", null, (_, _) => Dispatcher.BeginInvoke(new Action(ExitApplication)));
+        _trayIcon = new System.Windows.Forms.NotifyIcon { Icon = _trayImage, Text = "键鼠跨屏", ContextMenuStrip = menu, Visible = true };
+        _trayIcon.DoubleClick += (_, _) => Dispatcher.BeginInvoke(new Action(RestoreFromTray));
+    }
+
+    private void RestoreFromTray()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    private void ExitApplication()
+    {
+        _exitRequested = true;
+        Close();
     }
 
     private void StartEngine()

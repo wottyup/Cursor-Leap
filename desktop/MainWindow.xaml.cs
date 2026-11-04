@@ -191,6 +191,7 @@ public partial class MainWindow : Window
 
     private void PushSettings()
     {
+        Send(new { command = "clone_bridge", enabled = CloneBridge.IsChecked == true });
         Send(new { command = "pc_edge", value = SelectedEdge(PcEdge) });
         Send(new { command = "phone_edge", value = SelectedEdge(PhoneEdge) });
         Send(new { command = "speed", value = SpeedSlider.Value });

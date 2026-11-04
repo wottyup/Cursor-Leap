@@ -71,6 +71,7 @@ class App:
         self.clone_last_text = ''
         self.clone_adb = None
         self.clone_user = None
+        self.clone_bridge_enabled = False
         self.clone_socket = None
         self.clone_socket_lock = threading.Lock()
         self.video_frames = None
@@ -396,7 +397,8 @@ class App:
         threading.Thread(target=self.action_worker, args=(serial, self.actions, stop_actions), daemon=True).start()
         threading.Thread(target=self.sender, args=(hid, self.out, generation), daemon=True).start()
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
-        threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
+        if self.clone_bridge_enabled:
+            threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         self.status.set('已连接，移动鼠标到所选电脑边缘')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
     def start_video_frames(self, adb, serial, generation):
@@ -425,7 +427,7 @@ class App:
         if generation != self.generation or not self.running:
             threading.Thread(target=bridge.close, daemon=True).start(); return
         self.clipboard_bridge = bridge
-        self.status.set('已连接，手机复制的文字将同步到电脑')
+        self.status.set('键鼠通道已连接；主系统支持文字自动同步，系统分身不保证支持')
     def start_clone_bridge(self, adb, serial, generation):
         port = None
         try:
@@ -490,9 +492,9 @@ class App:
                         self.clone_request({'type': 'clipboard_ack', 'id': response.get('id', '')})
             except (OSError, ValueError, ConnectionError):
                 failures += 1
-                if failures >= 3 and time.monotonic() >= retry_at:
-                    retry_at = time.monotonic() + 15
-                    self.restart_clone_service(generation)
+                if failures >= 3:
+                    self.post_ui(lambda: self.status.set('分身文字中转无响应，已停止重试；键鼠控制仍可使用') if generation == self.generation else None)
+                    return
             time.sleep(0.7 if failures == 0 else min(5, failures))
     def connection_failed(self, generation, error):
         if generation != self.generation: return
@@ -1075,6 +1077,7 @@ def run_bridge():
             app.phone.set(next(label for label, value in app.sides.items() if value == message['value']))
         elif name == 'speed': app.speed.set(max(0.1, min(2.0, float(message.get('value', 1)))))
         elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
+        elif name == 'clone_bridge': app.clone_bridge_enabled = bool(message.get('enabled', False))
         elif name == 'copy_to_phone': app.copy_to_phone()
         elif name == 'close': app.close()
     def read_commands():

@@ -10,8 +10,8 @@ $adbDir = Split-Path -Parent $adb
 foreach ($file in @('AdbWinApi.dll', 'AdbWinUsbApi.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $adbDir $file))) { throw "ADB directory is missing $file." }
 }
-$output = Join-Path $projectDir 'dist/wotty-Cursor-Leap-lite-v68'
-$work = Join-Path $projectDir 'build/lite-v68'
+$output = Join-Path $projectDir 'dist/wotty-Cursor-Leap-lite-v69'
+$work = Join-Path $projectDir 'build/lite-v69'
 $appOutput = Join-Path $output 'app'
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 & $dotnet publish (Join-Path $projectDir 'desktop/CursorLeap.Desktop.csproj') -c Release -p:DebugType=None -o $appOutput

@@ -130,7 +130,7 @@ class App:
             ttk.Combobox(row, textvariable=variable, values=list(self.sides), state='readonly', width=8).pack(side='left')
         row = ttk.Frame(f); row.pack(fill='x', pady=6)
         ttk.Label(row, text='手机指针速度').pack(side='left')
-        ttk.Scale(row, from_=0.5, to=5.0, variable=self.speed, orient='horizontal').pack(side='left', fill='x', expand=True, padx=10)
+        ttk.Scale(row, from_=0.1, to=2.0, variable=self.speed, orient='horizontal').pack(side='left', fill='x', expand=True, padx=10)
         speed_label = ttk.Label(row, width=5)
         speed_label.pack(side='left')
         def update_speed(*_):
@@ -314,7 +314,7 @@ class App:
                     line.extend(chunk)
                 response = json.loads(line.decode('utf-8'))
                 if response.get('type') == 'error': raise RuntimeError(response.get('message', '分身文字操作失败'))
-                return response.get('value', '')
+                return response if command['type'] == 'clipboard_peek' else response.get('value', '')
             except Exception:
                 if self.clone_socket:
                     self.clone_socket.close()
@@ -471,11 +471,22 @@ class App:
                 time.sleep(0.5)
                 continue
             try:
-                value = self.clone_request({'type': 'clipboard_take'})
+                response = self.clone_request({'type': 'clipboard_peek'})
+                value = response.get('value', '')
                 failures = 0
-                if value and value != self.clone_last_text:
-                    self.clone_last_text = value
-                    self.post_ui(lambda value=value: self.set_pc_clipboard(value) if generation == self.generation else None)
+                if value:
+                    # Do not remove the phone copy before Windows accepts it.
+                    delivered = threading.Event()
+                    succeeded = []
+                    def deliver(value=value, delivered=delivered, succeeded=succeeded):
+                        try:
+                            if generation == self.generation and self.running:
+                                self.set_pc_clipboard(value)
+                                succeeded.append(True)
+                        finally: delivered.set()
+                    self.post_ui(deliver)
+                    if delivered.wait(2) and succeeded and generation == self.generation:
+                        self.clone_request({'type': 'clipboard_ack', 'id': response.get('id', '')})
             except (OSError, ValueError, ConnectionError):
                 failures += 1
                 if failures >= 3 and time.monotonic() >= retry_at:
@@ -668,24 +679,16 @@ class App:
         try:
             self.post_ui(lambda: self.status.set('正在准备区域截图，请稍候…'))
             capture_start = time.perf_counter()
-            if True:
-                capture = subprocess.run([adb, '-s', serial, 'exec-out', 'screencap'], capture_output=True, timeout=15, creationflags=0x08000000)
-                if capture.returncode: raise RuntimeError(capture.stderr.decode(errors='replace').strip() or '截图失败')
-                raw = capture.stdout
-                if len(raw) < 16: raise RuntimeError('手机未返回有效截图')
-                width, height, pixel_format, color_space = struct.unpack_from('<IIII', raw)
-                if pixel_format != 1 or len(raw) != 16 + width * height * 4:
-                    raise RuntimeError('手机截图格式不受支持')
-                with Image.frombytes('RGBA', (width, height), raw[16:]) as image:
-                    preview = image.convert('RGB')
-                    encoded = io.BytesIO()
-                    preview.save(encoded, format='JPEG', quality=95)
-                    preview.close()
-                    payload = encoded.getvalue()
+            capture = subprocess.run([adb, '-s', serial, 'exec-out', 'screencap', '-p'], capture_output=True, timeout=15, creationflags=0x08000000)
+            if capture.returncode: raise RuntimeError(capture.stderr.decode(errors='replace').strip() or '截图失败')
+            payload = capture.stdout
+            with Image.open(io.BytesIO(payload)) as image:
+                if image.format != 'PNG': raise RuntimeError('手机未返回 PNG 截图')
+                image.load()
             capture_elapsed = time.perf_counter() - capture_start
             import secrets
             device_port = 30000 + secrets.randbelow(25000)
-            launch = subprocess.run([adb, '-s', serial, 'shell', 'am', 'start', '--activity-no-animation', '--activity-clear-task', '-n', 'com.phonebridge/.CropActivity', '--ei', 'port', str(device_port)], capture_output=True, text=True, timeout=8, creationflags=0x08000000)
+            launch = subprocess.run([adb, '-s', serial, 'shell', 'am', 'start', '--user', 'current', '--activity-no-animation', '--activity-clear-task', '-n', 'com.phonebridge/.CropActivity', '--ei', 'port', str(device_port)], capture_output=True, text=True, timeout=8, creationflags=0x08000000)
             if launch.returncode or 'Error' in launch.stdout: raise RuntimeError((launch.stdout + launch.stderr).strip())
             forward = subprocess.run([adb, '-s', serial, 'forward', 'tcp:0', 'tcp:' + str(device_port)], capture_output=True, text=True, timeout=8, creationflags=0x08000000)
             if forward.returncode: raise RuntimeError(forward.stderr.strip() or '无法连接截图界面')
@@ -698,7 +701,7 @@ class App:
                         with socket.create_connection(('127.0.0.1', port), timeout=2) as connection:
                             connection.settimeout(15)
                             connection.sendall(struct.pack('>I', len(payload)) + payload)
-                            if connection.recv(1) != b'\x01': raise ConnectionError('手机未确认收到截图')
+                            if self.read_socket(connection, 1) != bytes([1]): raise ConnectionError('手机未确认收到截图')
                             total_elapsed = time.perf_counter() - capture_start
                             acknowledged = True
                             self.post_ui(lambda: self.status.set(f'区域截图已就绪（抓图 {capture_elapsed:.1f}s，总计 {total_elapsed:.1f}s）；拖动框选，Esc 取消'))
@@ -1066,7 +1069,7 @@ def run_bridge():
             app.pc.set(next(label for label, value in app.sides.items() if value == message['value']))
         elif name == 'phone_edge' and message.get('value') in app.sides.values():
             app.phone.set(next(label for label, value in app.sides.items() if value == message['value']))
-        elif name == 'speed': app.speed.set(max(0.5, min(5.0, float(message.get('value', 1)))))
+        elif name == 'speed': app.speed.set(max(0.1, min(2.0, float(message.get('value', 1)))))
         elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
         elif name == 'copy_to_phone': app.copy_to_phone()
         elif name == 'close': app.close()

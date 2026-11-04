@@ -16,6 +16,7 @@ class HidBackend:
         self.lock = threading.Lock()
         self.buttons = 0
         self.x = self.y = None
+        self.remainder_x = self.remainder_y = 0.0
         self.modifiers = 0
         self.keys = set()
         try:
@@ -40,7 +41,9 @@ class HidBackend:
         if dx or dy: self.move_delta(dx, dy)
         if wheel: self.write({'id': 1, 'command': 'report', 'report': [self.buttons, 0, 0, wheel & 255]})
     def move_delta(self, dx, dy):
-        dx, dy = round(dx), round(dy)
+        total_x, total_y = dx + self.remainder_x, dy + self.remainder_y
+        dx, dy = round(total_x), round(total_y)
+        self.remainder_x, self.remainder_y = total_x - dx, total_y - dy
         self.x = (self.x or 0) + dx
         self.y = (self.y or 0) + dy
         while dx or dy:

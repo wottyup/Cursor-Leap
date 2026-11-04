@@ -68,7 +68,7 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
                         <Image Source="Assets/phone-bridge-icon.png" Width="108" Height="74" Stretch="Uniform" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="28" FontWeight="Bold" Foreground="#121C2A"/>
-                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.65" FontSize="16" Foreground="#253246"/>
+                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.67" FontSize="16" Foreground="#253246"/>
                             <TextBlock Text="用电脑的键盘和鼠标操作你的安卓手机" Style="{StaticResource MutedText}"/></StackPanel>
                     </StackPanel>
                     <GroupBox Header="  连接设置">
@@ -116,7 +116,7 @@
                             </Grid>
                             <TextBlock Grid.Row="2" Text="手机指针速度" Style="{StaticResource LabelText}"/>
                             <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,8">
-                                <Slider x:Name="SpeedSlider" Width="92" Minimum="0.5" Maximum="5" Value="1" TickFrequency="0.1" ValueChanged="SpeedChanged"/>
+                                <Slider x:Name="SpeedSlider" Width="92" Minimum="0.1" Maximum="2" Value="1" TickFrequency="0.1" IsSnapToTickEnabled="True" ValueChanged="SpeedChanged"/>
                                 <TextBlock x:Name="SpeedValue" Width="42" Margin="8,0,0,0" VerticalAlignment="Center" Text="1.0×"/>
                             </StackPanel>
                             <CheckBox x:Name="ImageNavigation" Grid.Row="3" Grid.ColumnSpan="3" Content="左右方向键切图（控制手机时：← 上一张，→ 下一张）" IsChecked="True" Margin="0,8,0,3" Checked="NavigationChanged" Unchecked="NavigationChanged"/>

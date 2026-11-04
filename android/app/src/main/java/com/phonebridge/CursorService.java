@@ -27,6 +27,7 @@ import java.io.PrintWriter;
 import java.io.OutputStreamWriter;
 
 public class CursorService extends Service {
+    static final Object CLIPBOARD_LOCK = new Object();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean running;
     private ServerSocket server;
@@ -65,6 +66,20 @@ public class CursorService extends Service {
                             out.println(new JSONObject().put("type", "clipboard").put("value", getClipboard()).toString());
                         } else if (cmd.optString("type").equals("clipboard_take")) {
                             out.println(new JSONObject().put("type", "clipboard").put("value", takeClipboard()).toString());
+                        } else if (cmd.optString("type").equals("clipboard_peek")) {
+                            synchronized (CLIPBOARD_LOCK) {
+                                android.content.SharedPreferences prefs = getSharedPreferences("bridge", MODE_PRIVATE);
+                                out.println(new JSONObject().put("type", "clipboard").put("id", prefs.getString("clipboard_id", ""))
+                                    .put("value", prefs.getString("clipboard", "")).toString());
+                            }
+                        } else if (cmd.optString("type").equals("clipboard_ack")) {
+                            synchronized (CLIPBOARD_LOCK) {
+                                android.content.SharedPreferences prefs = getSharedPreferences("bridge", MODE_PRIVATE);
+                                if (cmd.optString("id").equals(prefs.getString("clipboard_id", ""))) {
+                                    prefs.edit().remove("clipboard").remove("clipboard_id").commit();
+                                }
+                            }
+                            out.println(new JSONObject().put("type", "ack").toString());
                         } else if (cmd.optString("type").equals("clipboard_set")) {
                             getSharedPreferences("bridge", MODE_PRIVATE).edit().putString("incoming_clipboard", cmd.optString("value")).commit();
                             out.println(new JSONObject().put("type", "ack").toString());

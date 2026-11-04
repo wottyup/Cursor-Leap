@@ -43,8 +43,12 @@ public class MainActivity extends Activity {
             ClipData data = clipboard.getPrimaryClip();
             if (data == null || data.getItemCount() == 0) { status.setText("手机剪贴板没有文字"); return; }
             CharSequence value = data.getItemAt(0).coerceToText(this);
-            getSharedPreferences("bridge", MODE_PRIVATE).edit().putString("clipboard", value == null ? "" : value.toString()).apply();
-            status.setText("文字已准备，电脑连接后自动同步");
+            synchronized (CursorService.CLIPBOARD_LOCK) {
+                getSharedPreferences("bridge", MODE_PRIVATE).edit().putString("clipboard", value == null ? "" : value.toString())
+                    .putString("clipboard_id", java.util.UUID.randomUUID().toString()).commit();
+            }
+            startForegroundService(new Intent(this, CursorService.class));
+            status.setText("已准备发送，请返回电脑后粘贴；传输失败时文字会保留");
         });
         root.addView(copy);
         Button paste = new Button(this);

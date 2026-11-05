@@ -7,6 +7,7 @@ import win32clipboard
 from collections import deque
 from hid_backend import HidBackend
 from hid_session import HidSession
+from touch_indicator import TouchIndicator
 from clipboard_bridge import ClipboardBridge
 from video_frames import VideoFrames
 import tkinter as tk
@@ -71,6 +72,7 @@ class App:
         self.serial = None; self.port = None; self.keys = set(); self.last = None
         self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
         self.hid_session = HidSession()
+        self.touch_indicator = None
         self.sender_thread = None
         self.clipboard_bridge = None
         self.clone_port = None
@@ -396,6 +398,9 @@ class App:
             if overlay: overlay.close()
             threading.Thread(target=hid.close, daemon=True).start(); return
         self.connecting = False; self.serial = serial; self.pw, self.ph = width, height; self.hid = hid
+        self.touch_indicator = TouchIndicator(hid.adb, serial)
+        if self.touch_mode:
+            threading.Thread(target=self.enable_touch_indicator, args=(self.touch_indicator,), daemon=True).start()
         self.phone_position = None
         self.overlay = overlay; self.port = port
         self.brightness_value = brightness
@@ -410,6 +415,16 @@ class App:
             threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         self.status.set('已连接，移动鼠标到所选电脑边缘')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
+    def enable_touch_indicator(self, indicator):
+        try: indicator.enable()
+        except (OSError, ValueError, subprocess.TimeoutExpired): pass
+    def close_touch_indicator(self, indicator):
+        try: indicator.close()
+        except (OSError, ValueError, subprocess.TimeoutExpired): pass
+    def set_touch_mode(self, enabled):
+        self.touch_mode = enabled
+        if enabled and self.touch_indicator:
+            threading.Thread(target=self.enable_touch_indicator, args=(self.touch_indicator,), daemon=True).start()
     def start_video_frames(self, adb, serial, generation):
         video = VideoFrames(adb, serial)
         try:
@@ -810,6 +825,9 @@ class App:
         self.status.set('已复制手机准备的文字到电脑')
     def disconnect(self, keep_hid=True):
         self.generation += 1; self.connecting = False
+        if self.touch_indicator:
+            indicator, self.touch_indicator = self.touch_indicator, None
+            threading.Thread(target=self.close_touch_indicator, args=(indicator,), daemon=True).start()
         self.sender_pending_since = None
         self.sender_pending_kind = None
         self.cancel_image_navigation()
@@ -1129,7 +1147,7 @@ def run_bridge():
             app.phone.set(next(label for label, value in app.sides.items() if value == message['value']))
         elif name == 'speed': app.speed.set(max(0.1, min(2.0, float(message.get('value', 1)))))
         elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
-        elif name == 'touch_mode': app.touch_mode = bool(message.get('enabled', True))
+        elif name == 'touch_mode': app.set_touch_mode(bool(message.get('enabled', True)))
         elif name == 'clone_bridge': app.clone_bridge_enabled = bool(message.get('enabled', False))
         elif name == 'copy_to_phone': app.copy_to_phone()
         elif name == 'close': app.close()

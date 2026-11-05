@@ -85,6 +85,7 @@ class App:
         self.image_navigation_enabled = True
         self.image_navigation_keys = set()
         self.paste_key_held = False
+        self.phone_copy_sequence = None
         self.image_navigation_pending = None
         self.volume_held = {}; self.volume_lock = threading.Lock()
         self.brightness_value = None
@@ -773,6 +774,8 @@ class App:
                 win32clipboard.EmptyClipboard()
                 win32clipboard.SetClipboardData(win32clipboard.CF_UNICODETEXT, value)
             finally: win32clipboard.CloseClipboard()
+            if self.phone_copy_sequence is not None:
+                self.phone_copy_sequence = u.GetClipboardSequenceNumber()
             self.status.set('已复制手机文字到电脑')
             return
         self.root.clipboard_clear()
@@ -996,12 +999,20 @@ class App:
         else: self.keys.discard(d.vk)
         if self.active:
             ctrl = any(k in self.keys for k in (0x11, 0xa2, 0xa3)); alt = any(k in self.keys for k in (0x12, 0xa4, 0xa5))
+            if d.vk in (0x43, 0x58) and down and ctrl and not alt:
+                self.phone_copy_sequence = u.GetClipboardSequenceNumber()
             if d.vk == 0x56 and self.paste_key_held:
                 if not down: self.paste_key_held = False
                 return 1
             if d.vk == 0x56 and down and not was_down and ctrl and not alt:
                 self.paste_key_held = True
-                self.send({'type': 'paste'})
+                if getattr(self, 'phone_copy_sequence', None) == u.GetClipboardSequenceNumber():
+                    # Preserve the phone clipboard after phone-side Copy/Cut.
+                    self.send({'type': 'key', 'vk': 0x56, 'down': True})
+                    self.send({'type': 'key', 'vk': 0x56, 'down': False})
+                else:
+                    self.phone_copy_sequence = None
+                    self.send({'type': 'paste'})
                 return 1
             if d.vk in self.image_navigation_keys:
                 if not down: self.image_navigation_keys.discard(d.vk)

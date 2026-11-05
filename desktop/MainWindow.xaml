@@ -68,7 +68,7 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
                         <Image Source="Assets/phone-bridge-icon.png" Width="108" Height="74" Stretch="Uniform" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="28" FontWeight="Bold" Foreground="#121C2A"/>
-                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.74" FontSize="16" Foreground="#253246"/>
+                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.75" FontSize="16" Foreground="#253246"/>
                             <TextBlock Text="用电脑的键盘和鼠标操作你的安卓手机" Style="{StaticResource MutedText}"/></StackPanel>
                     </StackPanel>
                     <GroupBox Header="  连接设置">
@@ -133,7 +133,7 @@
                         </StackPanel>
                     </GroupBox>
                     <GroupBox Header="  快捷键提示"><TextBlock TextWrapping="Wrap" Foreground="#536378" FontSize="13" LineHeight="23"
-                        Text="Enter 确定/发送    |    Esc / 右键 返回    |    F1 主页    |    F2 最近任务    |    F3 通知栏    |    F4 电源键&#10;F5/F6 音量减/加    |    F7/F8 亮度减/加    |    F9 手机框选截图&#10;Shift + 左键拖动：模拟手指滑动    |    Ctrl + Alt + Esc 返回电脑"/></GroupBox>
+                        Text="Enter 确定/发送    |    Esc / 右键 返回    |    F1 主页    |    F2 最近任务    |    F3 通知栏    |    F4 电源键&#10;F5/F6 音量减/加    |    F7/F8 亮度减/加    |    F9 手机框选截图&#10;Shift + 滚轮：兼容上下滑动    |    Shift + 左键拖动：模拟手指滑动    |    Ctrl + Alt + Esc 返回电脑"/></GroupBox>
                 </StackPanel>
             </Grid>
         </ScrollViewer>

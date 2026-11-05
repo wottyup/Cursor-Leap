@@ -9,7 +9,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>wotty-Cursor-Leap</AssemblyName>
     <ApplicationIcon>../resources/a71e4c9b/logo.ico</ApplicationIcon>
-    <Version>0.0.74</Version>
+    <Version>0.0.75</Version>
   </PropertyGroup>
 
   <ItemGroup>

@@ -98,7 +98,7 @@ class App:
         self.raw_x = self.raw_y = 0
         self.moving_toward_exit = False
         self.touch_drag = False
-        self.touch_mode = False
+        self.touch_mode = True
         self.sender_pending_since = None
         self.wheel_gesture_pending = threading.Event()
         self.sender_pending_kind = None
@@ -1121,7 +1121,7 @@ def run_bridge():
             app.phone.set(next(label for label, value in app.sides.items() if value == message['value']))
         elif name == 'speed': app.speed.set(max(0.1, min(2.0, float(message.get('value', 1)))))
         elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
-        elif name == 'touch_mode': app.touch_mode = bool(message.get('enabled', False))
+        elif name == 'touch_mode': app.touch_mode = bool(message.get('enabled', True))
         elif name == 'clone_bridge': app.clone_bridge_enabled = bool(message.get('enabled', False))
         elif name == 'copy_to_phone': app.copy_to_phone()
         elif name == 'close': app.close()

@@ -7,7 +7,7 @@ import win32clipboard
 from collections import deque
 from hid_backend import HidBackend
 from hid_session import HidSession
-from touch_indicator import TouchIndicator
+from drag_pointer import DragPointer
 from clipboard_bridge import ClipboardBridge
 from video_frames import VideoFrames
 import tkinter as tk
@@ -398,9 +398,8 @@ class App:
             if overlay: overlay.close()
             threading.Thread(target=hid.close, daemon=True).start(); return
         self.connecting = False; self.serial = serial; self.pw, self.ph = width, height; self.hid = hid
-        self.touch_indicator = TouchIndicator(hid.adb, serial)
-        if self.touch_mode:
-            threading.Thread(target=self.enable_touch_indicator, args=(self.touch_indicator,), daemon=True).start()
+        self.touch_indicator = DragPointer(hid.adb, serial)
+        threading.Thread(target=self.enable_touch_indicator, args=(self.touch_indicator,), daemon=True).start()
         self.phone_position = None
         self.overlay = overlay; self.port = port
         self.brightness_value = brightness
@@ -416,15 +415,17 @@ class App:
         self.status.set('已连接，移动鼠标到所选电脑边缘')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
     def enable_touch_indicator(self, indicator):
-        try: indicator.enable()
-        except (OSError, ValueError, subprocess.TimeoutExpired): pass
+        try: indicator.run()
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            self.post_ui(lambda: self.status.set('拖动箭头不可用，请更新手机 App 并允许悬浮窗') if self.touch_indicator is indicator and self.running else None)
     def close_touch_indicator(self, indicator):
         try: indicator.close()
         except (OSError, ValueError, subprocess.TimeoutExpired): pass
     def set_touch_mode(self, enabled):
         self.touch_mode = enabled
-        if enabled and self.touch_indicator:
-            threading.Thread(target=self.enable_touch_indicator, args=(self.touch_indicator,), daemon=True).start()
+    def update_drag_pointer(self, visible, x=0, y=0):
+        indicator = getattr(self, 'touch_indicator', None)
+        if indicator: indicator.update(visible, x, y)
     def start_video_frames(self, adb, serial, generation):
         video = VideoFrames(adb, serial)
         try:
@@ -548,6 +549,7 @@ class App:
                         touch_x = max(0, min(self.pw - 1, touch_x + item['dx']))
                         touch_y = max(0, min(self.ph - 1, touch_y + item['dy']))
                         touch_bridge.touch(2, touch_x, touch_y, self.pw, self.ph)
+                        self.update_drag_pointer(True, touch_x, touch_y)
                     else: hid.move_delta(item['dx'], item['dy'])
                 elif kind == 'touch_down':
                     touch_bridge = self.clipboard_bridge
@@ -560,12 +562,14 @@ class App:
                     touch_started_at = time.monotonic()
                     touch_pressed = True
                     touch_bridge.touch(0, touch_x, touch_y, self.pw, self.ph)
+                    self.update_drag_pointer(True, touch_x, touch_y)
                 elif kind == 'touch_up':
                     if touch_pressed:
                         held = item.get('released_at', time.monotonic()) - physical_down_at
                         remaining = min(max(0, held), .8) - (time.monotonic() - touch_started_at)
                         if remaining > 0: time.sleep(remaining)
                         touch_bridge.touch(1, touch_x, touch_y, self.pw, self.ph)
+                        self.update_drag_pointer(False)
                     touch_pressed = False
                 elif kind == 'edge_probe':
                     threading.Thread(target=self.query_edge_position, args=(hid, generation, item['entry']), daemon=True).start()
@@ -651,6 +655,7 @@ class App:
         finally:
             self.sender_pending_since = None
             self.sender_pending_kind = None
+            self.update_drag_pointer(False)
             if touch_pressed:
                 try: touch_bridge.touch(3, touch_x, touch_y, self.pw, self.ph)
                 except (OSError, ValueError): pass
@@ -952,6 +957,7 @@ class App:
         self.raw_x, self.raw_y = point
     def leave(self):
         if not self.active: return
+        self.update_drag_pointer(False)
         self.cancel_image_navigation()
         self.image_navigation_keys.clear()
         self.drag_start = None

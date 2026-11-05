@@ -18,6 +18,10 @@ class TouchModeTest(unittest.TestCase):
     def test_sender_emits_finger_sequence_without_hid_drag(self):
         a=App.__new__(App);a.active=True;a.pw=1080;a.ph=2400
         calls=[]
+        arrows=[]
+        class Arrow:
+            def update(self,*args):arrows.append(args)
+        a.touch_indicator=Arrow()
         class Bridge:
             closed=False
             def touch(self,*args):calls.append(args)
@@ -29,5 +33,6 @@ class TouchModeTest(unittest.TestCase):
         a.sender(Hid(),q,1)
         self.assertEqual([c[0] for c in calls],[0,2,1])
         self.assertEqual(calls[1][1:3],(120,250))
+        self.assertEqual(arrows[:3],[(True,100,200),(True,120,250),(False,0,0)])
 
 if __name__=='__main__':unittest.main()

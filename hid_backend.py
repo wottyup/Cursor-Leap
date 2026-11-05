@@ -78,6 +78,13 @@ class HidBackend:
         if 0x41 <= vk <= 0x5a: code = vk - 0x41 + 4
         elif 0x31 <= vk <= 0x39: code = vk - 0x31 + 30
         elif vk == 0x30: code = 39
+        # Windows resolves Num Lock before emitting VK_NUMPAD*. Use ordinary
+        # digit usages so Android's independent Num Lock state cannot block them.
+        elif 0x61 <= vk <= 0x69: code = vk - 0x61 + 30
+        elif vk == 0x60: code = 39
+        elif vk in (0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f):
+            code = {0x6a:85, 0x6b:87, 0x6c:54, 0x6d:86, 0x6e:55, 0x6f:84}[vk]
+        elif vk == 0x2d: code = 73
         elif 0x70 <= vk <= 0x7b: code = vk - 0x70 + 58
         else: code = codes.get(vk)
         if vk in modifiers:

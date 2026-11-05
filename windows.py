@@ -983,6 +983,8 @@ class App:
         if code < 0: return u.CallNextHookEx(None, code, msg, ptr)
         d = c.cast(ptr, c.POINTER(Key)).contents
         if d.flags & 0x10: return u.CallNextHookEx(None, code, msg, ptr)
+        # Keep Num Lock local: Windows supplies digits or navigation VK codes.
+        if d.vk == 0x90: return u.CallNextHookEx(None, code, msg, ptr)
         down = msg in (0x100, 0x104)
         was_down = d.vk in self.keys
         if down: self.keys.add(d.vk)
@@ -1000,7 +1002,7 @@ class App:
                 if not down: self.image_navigation_keys.discard(d.vk)
                 return 1
             modified = ctrl or alt or any(k in self.keys for k in (0x10, 0xa0, 0xa1, 0x5b, 0x5c))
-            if d.vk in (0x25, 0x27) and down and not was_down and not modified and self.image_navigation_enabled:
+            if d.vk in (0x25, 0x27) and d.flags & 1 and down and not was_down and not modified and self.image_navigation_enabled:
                 self.image_navigation_keys.add(d.vk)
                 self.request_image_navigation(d.vk)
                 return 1

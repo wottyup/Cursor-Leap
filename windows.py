@@ -6,6 +6,7 @@ from screenshot_codec import save_dib_png
 import win32clipboard
 from collections import deque
 from hid_backend import HidBackend
+from hid_session import HidSession
 from clipboard_bridge import ClipboardBridge
 from video_frames import VideoFrames
 import tkinter as tk
@@ -67,6 +68,8 @@ class App:
         self.root = root; self.running = False; self.active = False; self.sock = None
         self.serial = None; self.port = None; self.keys = set(); self.last = None
         self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
+        self.hid_session = HidSession()
+        self.sender_thread = None
         self.clipboard_bridge = None
         self.clone_port = None
         self.clone_last_text = ''
@@ -202,7 +205,7 @@ class App:
         self.active = False
         self.remove_hooks()
         self.input_cooldown_until = time.monotonic() + 5
-        self.disconnect()
+        self.disconnect(keep_hid=False)
         self.status.set(message)
     def poll_edge(self):
         if self.running and not self.active:
@@ -372,7 +375,7 @@ class App:
             try: brightness = max(6, min(4095, int(brightness_result.stdout.strip())))
             except ValueError: brightness = None
             bundled = os.path.join(getattr(sys, '_MEIPASS', ''), 'adb.exe')
-            hid = HidBackend(bundled if os.path.isfile(bundled) else 'adb', serial)
+            hid = self.hid_session.acquire(bundled if os.path.isfile(bundled) else 'adb', serial)
             if generation != self.generation or self.closing:
                 hid.close(); return
             self.post_ui(lambda: self.connected(generation, serial, width, height, hid, overlay, port, brightness))
@@ -396,7 +399,8 @@ class App:
         self.actions = queue.Queue()
         stop_actions = threading.Event(); self.stop_actions = stop_actions
         threading.Thread(target=self.action_worker, args=(serial, self.actions, stop_actions), daemon=True).start()
-        threading.Thread(target=self.sender, args=(hid, self.out, generation), daemon=True).start()
+        self.sender_thread = threading.Thread(target=self.sender, args=(hid, self.out, generation), daemon=True)
+        self.sender_thread.start()
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         if self.clone_bridge_enabled:
             threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
@@ -759,7 +763,7 @@ class App:
             except queue.Full: self.post_ui(lambda: self.lost(self.generation))
     def lost(self, generation=None):
         if generation is not None and generation != self.generation: return
-        self.disconnect(); self.status.set('连接中断，控制已返回电脑')
+        self.disconnect(keep_hid=False); self.status.set('连接中断，控制已返回电脑')
     def set_pc_clipboard(self, value):
         if not value:
             self.status.set('手机剪贴板没有可读取的文字'); return
@@ -775,7 +779,7 @@ class App:
         self.root.clipboard_append(value)
         self.root.update()
         self.status.set('已复制手机准备的文字到电脑')
-    def disconnect(self):
+    def disconnect(self, keep_hid=True):
         self.generation += 1; self.connecting = False
         self.sender_pending_since = None
         self.sender_pending_kind = None
@@ -820,7 +824,8 @@ class App:
             self.sock = None
         if self.hid:
             hid, self.hid = self.hid, None
-            threading.Thread(target=hid.close, daemon=True).start()
+            sender, self.sender_thread = self.sender_thread, None
+            threading.Thread(target=self.hid_session.park, args=(hid, sender, keep_hid and not self.closing), daemon=True).start()
         if self.overlay:
             overlay, self.overlay = self.overlay, None
             try: overlay.close()
@@ -1031,7 +1036,8 @@ class App:
         return u.CallNextHookEx(None, code, msg, ptr)
     def close(self):
         self.closing = True
-        self.disconnect()
+        self.disconnect(keep_hid=False)
+        threading.Thread(target=self.hid_session.close, daemon=True).start()
         self.root.destroy()
 
 def run_bridge():

@@ -94,6 +94,13 @@ class HidBackend:
             if down: self.keys.add(code)
             else: self.keys.discard(code)
         self.write({'id': 2, 'command': 'report', 'report': [self.modifiers, 0] + list(sorted(self.keys))[:6] + [0] * (6 - min(len(self.keys), 6))})
+    def release_all(self):
+        self.button(0)
+        self.modifiers = 0
+        self.keys.clear()
+        self.keyboard(0, False)
+        self.remainder_x = self.remainder_y = 0.0
+
     def close(self):
         if self.process.poll() is None:
             try: self.process.terminate()

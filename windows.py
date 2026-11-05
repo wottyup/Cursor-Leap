@@ -98,6 +98,7 @@ class App:
         self.raw_x = self.raw_y = 0
         self.moving_toward_exit = False
         self.touch_drag = False
+        self.touch_mode = False
         self.sender_pending_since = None
         self.wheel_gesture_pending = threading.Event()
         self.sender_pending_kind = None
@@ -541,8 +542,8 @@ class App:
                         continue
                     point = hid.cursor_position() or (item['x'], item['y'])
                     touch_x, touch_y = point
-                    touch_bridge.touch(0, touch_x, touch_y, self.pw, self.ph)
                     touch_pressed = True
+                    touch_bridge.touch(0, touch_x, touch_y, self.pw, self.ph)
                 elif kind == 'touch_up':
                     if touch_pressed: touch_bridge.touch(1, touch_x, touch_y, self.pw, self.ph)
                     touch_pressed = False
@@ -991,7 +992,7 @@ class App:
         if self.active:
             if msg == 0x201:
                 self.drag_start = (self.x, self.y)
-                self.touch_drag = 0x10 in self.keys or 0xa0 in self.keys or 0xa1 in self.keys
+                self.touch_drag = self.touch_mode or any(k in self.keys for k in (0x10, 0xa0, 0xa1))
                 if self.touch_drag: self.send({'type': 'touch_down', 'x': self.x, 'y': self.y})
                 else: self.send({'type': 'down', 'x': self.x, 'y': self.y})
             elif msg == 0x202:
@@ -1133,6 +1134,7 @@ def run_bridge():
             app.phone.set(next(label for label, value in app.sides.items() if value == message['value']))
         elif name == 'speed': app.speed.set(max(0.1, min(2.0, float(message.get('value', 1)))))
         elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
+        elif name == 'touch_mode': app.touch_mode = bool(message.get('enabled', False))
         elif name == 'clone_bridge': app.clone_bridge_enabled = bool(message.get('enabled', False))
         elif name == 'copy_to_phone': app.copy_to_phone()
         elif name == 'close': app.close()

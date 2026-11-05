@@ -68,7 +68,7 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
                         <Image Source="Assets/phone-bridge-icon.png" Width="108" Height="74" Stretch="Uniform" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="28" FontWeight="Bold" Foreground="#121C2A"/>
-                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.76" FontSize="16" Foreground="#253246"/>
+                            <TextBlock Text="Windows + Android · ADB 连接 · v0.0.77" FontSize="16" Foreground="#253246"/>
                             <TextBlock Text="用电脑的键盘和鼠标操作你的安卓手机" Style="{StaticResource MutedText}"/></StackPanel>
                     </StackPanel>
                     <GroupBox Header="  连接设置">
@@ -122,6 +122,7 @@
                             <CheckBox x:Name="ImageNavigation" Grid.Row="3" Grid.ColumnSpan="3" Content="左右方向键切图（控制手机时：← 上一张，→ 下一张）" IsChecked="True" Margin="0,8,0,3" Checked="NavigationChanged" Unchecked="NavigationChanged"/>
                         </Grid>
                     </GroupBox>
+                    <CheckBox x:Name="TouchMode" Content="左键模拟触摸：点击、按住拖动即滑动，无需 Shift" IsChecked="False" Margin="16,0,0,10" Checked="TouchModeChanged" Unchecked="TouchModeChanged"/>
                     <CheckBox x:Name="CloneBridge" Content="启用分身文字中转（测试功能，可能导致断连；重新连接后生效）" IsChecked="False" Margin="16,0,0,12"/>
                     <GroupBox Header="  连接控制">
                         <StackPanel><StackPanel Orientation="Horizontal">

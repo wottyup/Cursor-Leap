@@ -246,6 +246,7 @@ public partial class MainWindow : Window
 
     private void PushSettings()
     {
+        Send(new { command = "touch_mode", enabled = TouchMode.IsChecked == true });
         Send(new { command = "clone_bridge", enabled = CloneBridge.IsChecked == true });
         Send(new { command = "pc_edge", value = SelectedEdge(PcEdge) });
         Send(new { command = "phone_edge", value = SelectedEdge(PhoneEdge) });
@@ -375,5 +376,9 @@ public partial class MainWindow : Window
     private void NavigationChanged(object sender, RoutedEventArgs e)
     {
         if (ImageNavigation is not null) Send(new { command = "image_navigation", enabled = ImageNavigation.IsChecked == true });
+    }
+    private void TouchModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (TouchMode is not null) Send(new { command = "touch_mode", enabled = TouchMode.IsChecked == true });
     }
 }

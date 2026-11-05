@@ -246,6 +246,7 @@ public partial class MainWindow : Window
 
     private void PushSettings()
     {
+        Send(new { command = "scroll_speed", value = ScrollSpeed.Value });
         Send(new { command = "touch_mode", enabled = TouchMode.IsChecked == true });
         Send(new { command = "clone_bridge", enabled = CloneBridge.IsChecked == true });
         Send(new { command = "pc_edge", value = SelectedEdge(PcEdge) });
@@ -380,5 +381,11 @@ public partial class MainWindow : Window
     private void TouchModeChanged(object sender, RoutedEventArgs e)
     {
         if (TouchMode is not null) Send(new { command = "touch_mode", enabled = TouchMode.IsChecked == true });
+    }
+    private void ScrollSpeedChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (ScrollSpeedValue is null) return;
+        ScrollSpeedValue.Text = $"{ScrollSpeed.Value:F1}×";
+        Send(new { command = "scroll_speed", value = ScrollSpeed.Value });
     }
 }

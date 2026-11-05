@@ -7,14 +7,18 @@ from clipboard_bridge import ClipboardBridge
 class ScrollResponseTest(unittest.TestCase):
     def test_scroll_delta_is_preserved_when_merged(self):
         q=CommandQueue()
-        for _ in range(8):q.put_nowait({'type':'scroll','delta':120})
+        for _ in range(8):q.put_nowait({'type':'wheel_touch','delta':120,'x':400,'y':700})
         q.put_nowait(None)
         class Hid:
-            x=0;y=0
-            def mouse(self,*args,**kwargs):reports.append(kwargs['wheel'])
+            x=0;y=0;buttons=0
+            def mouse(self,*args,**kwargs):raise AssertionError('native wheel must not be used')
+        class Bridge:
+            closed=False
+            def swipe_vertical(self,x,y,delta,w,h,cancelled):reports.append(delta)
         reports=[];a=App.__new__(App);a.active=True;a.pw=1080;a.ph=2400
+        a.capture_token=None;a.scroll_speed=2;a.clipboard_bridge=Bridge()
         a.sender(Hid(),q,1)
-        self.assertEqual(sum(reports),24)
+        self.assertEqual(reports,[1920])
 
     def test_vertical_swipe_runs_on_touch_channel_and_cancels(self):
         b=ClipboardBridge.__new__(ClipboardBridge);calls=[];b.touch=lambda *args:calls.append(args)

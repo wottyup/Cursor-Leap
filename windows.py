@@ -102,6 +102,7 @@ class App:
         self.moving_toward_exit = False
         self.touch_drag = False
         self.touch_mode = True
+        self.scroll_speed = 1.0
         self.sender_pending_since = None
         self.sender_pending_kind = None
         self.sender_progress_at = time.monotonic()
@@ -582,21 +583,11 @@ class App:
                     end_x, end_y = item['end']
                     self.actions.put_nowait({'type': 'touch_swipe', 'start': (start_x, start_y), 'end': (end_x, end_y)})
                 elif kind == 'back': self.actions.put_nowait({'type': 'android', 'code': 4})
-                elif kind == 'scroll':
-                    delta = item['delta']
-                    if delta:
-                        self.wheel_remainder = getattr(self, 'wheel_remainder', 0) + delta * 3 / 120
-                        steps = int(self.wheel_remainder)
-                        self.wheel_remainder -= steps
-                        while steps:
-                            chunk = max(-127, min(127, steps))
-                            hid.mouse(hid.x, hid.y, self.pw, self.ph, wheel=chunk)
-                            steps -= chunk
-                elif kind == 'wheel_touch':
+                elif kind in ('scroll', 'wheel_touch'):
                     if touch_pressed or hid.buttons or self.capture_token is not None: continue
                     bridge = self.clipboard_bridge
                     if not bridge or bridge.closed: continue
-                    bridge.swipe_vertical(item['x'], item['y'], item['delta'], self.pw, self.ph,
+                    bridge.swipe_vertical(item['x'], item['y'], item['delta'] * self.scroll_speed, self.pw, self.ph,
                         lambda: generation != self.generation or not self.running or not self.active)
                 elif kind == 'key': hid.keyboard(item['vk'], item['down'])
                 elif kind == 'paste':
@@ -1024,8 +1015,7 @@ class App:
                 self.touch_drag = False
             elif msg == 0x204: self.send({'type': 'back', 'x': self.x, 'y': self.y})
             elif msg == 0x20a:
-                compatible = any(k in self.keys for k in (0x10, 0xa0, 0xa1))
-                self.send({'type': 'wheel_touch' if compatible else 'scroll', 'x': self.x, 'y': self.y, 'delta': c.c_short(d.data >> 16).value})
+                self.send({'type': 'wheel_touch', 'x': self.x, 'y': self.y, 'delta': c.c_short(d.data >> 16).value})
             return 1
         return u.CallNextHookEx(None, code, msg, ptr)
     def raw_move(self, mx, my):
@@ -1154,6 +1144,7 @@ def run_bridge():
         elif name == 'speed': app.speed.set(max(0.1, min(2.0, float(message.get('value', 1)))))
         elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
         elif name == 'touch_mode': app.set_touch_mode(bool(message.get('enabled', True)))
+        elif name == 'scroll_speed': app.scroll_speed = max(0.2, min(3.0, float(message.get('value', 1))))
         elif name == 'clone_bridge': app.clone_bridge_enabled = bool(message.get('enabled', False))
         elif name == 'copy_to_phone': app.copy_to_phone()
         elif name == 'close': app.close()

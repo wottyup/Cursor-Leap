@@ -7,7 +7,6 @@ import win32clipboard
 from collections import deque
 from hid_backend import HidBackend
 from hid_session import HidSession
-from wheel_gesture import wheel_bounds
 from clipboard_bridge import ClipboardBridge
 from video_frames import VideoFrames
 import tkinter as tk
@@ -34,6 +33,8 @@ class CommandQueue:
                 self.items[-1]['dx'] += item['dx']
                 self.items[-1]['dy'] += item['dy']
                 self.items[-1]['queued_at'] = item.get('queued_at', time.monotonic())
+            elif item is not None and item.get('type') in ('scroll', 'wheel_touch') and self.items and self.items[-1] is not None and self.items[-1].get('type') == item['type']:
+                self.items[-1]['delta'] += item['delta']
             else:
                 if len(self.items) >= 256: raise queue.Full
                 self.items.append(item)
@@ -100,7 +101,6 @@ class App:
         self.touch_drag = False
         self.touch_mode = True
         self.sender_pending_since = None
-        self.wheel_gesture_pending = threading.Event()
         self.sender_pending_kind = None
         self.sender_progress_at = time.monotonic()
         self.last_raw_move_at = None
@@ -400,7 +400,6 @@ class App:
         self.overlay = overlay; self.port = port
         self.brightness_value = brightness
         self.running = True; self.out = CommandQueue()
-        self.wheel_gesture_pending = threading.Event()
         self.actions = queue.Queue()
         stop_actions = threading.Event(); self.stop_actions = stop_actions
         threading.Thread(target=self.action_worker, args=(serial, self.actions, stop_actions), daemon=True).start()
@@ -514,6 +513,8 @@ class App:
         touch_pressed = False
         touch_x = touch_y = 0
         touch_bridge = None
+        touch_started_at = None
+        physical_down_at = None
         try:
             while True:
                 item = out.get()
@@ -538,12 +539,18 @@ class App:
                     if not touch_bridge or touch_bridge.closed:
                         self.post_ui(lambda: self.status.set('触摸滑动通道未连接，请重新连接手机'))
                         continue
-                    point = hid.cursor_position() or (item['x'], item['y'])
+                    point = hid.cursor_position(timeout=0.15) or (item['x'], item['y'])
                     touch_x, touch_y = point
+                    physical_down_at = item.get('pressed_at', time.monotonic())
+                    touch_started_at = time.monotonic()
                     touch_pressed = True
                     touch_bridge.touch(0, touch_x, touch_y, self.pw, self.ph)
                 elif kind == 'touch_up':
-                    if touch_pressed: touch_bridge.touch(1, touch_x, touch_y, self.pw, self.ph)
+                    if touch_pressed:
+                        held = item.get('released_at', time.monotonic()) - physical_down_at
+                        remaining = min(max(0, held), .8) - (time.monotonic() - touch_started_at)
+                        if remaining > 0: time.sleep(remaining)
+                        touch_bridge.touch(1, touch_x, touch_y, self.pw, self.ph)
                     touch_pressed = False
                 elif kind == 'edge_probe':
                     threading.Thread(target=self.query_edge_position, args=(hid, generation, item['entry']), daemon=True).start()
@@ -556,12 +563,22 @@ class App:
                     end_x, end_y = item['end']
                     self.actions.put_nowait({'type': 'touch_swipe', 'start': (start_x, start_y), 'end': (end_x, end_y)})
                 elif kind == 'back': self.actions.put_nowait({'type': 'android', 'code': 4})
-                elif kind == 'scroll': hid.mouse(hid.x, hid.y, self.pw, self.ph, wheel=1 if item['delta'] > 0 else -1)
+                elif kind == 'scroll':
+                    delta = item['delta']
+                    if delta:
+                        self.wheel_remainder = getattr(self, 'wheel_remainder', 0) + delta * 3 / 120
+                        steps = int(self.wheel_remainder)
+                        self.wheel_remainder -= steps
+                        while steps:
+                            chunk = max(-127, min(127, steps))
+                            hid.mouse(hid.x, hid.y, self.pw, self.ph, wheel=chunk)
+                            steps -= chunk
                 elif kind == 'wheel_touch':
                     if touch_pressed or hid.buttons or self.capture_token is not None: continue
-                    if self.wheel_gesture_pending.is_set(): continue
-                    self.wheel_gesture_pending.set()
-                    self.actions.put_nowait(dict(item, width=self.pw, height=self.ph, generation=generation, pending=self.wheel_gesture_pending))
+                    bridge = self.clipboard_bridge
+                    if not bridge or bridge.closed: continue
+                    bridge.swipe_vertical(item['x'], item['y'], item['delta'], self.pw, self.ph,
+                        lambda: generation != self.generation or not self.running or not self.active)
                 elif kind == 'key': hid.keyboard(item['vk'], item['down'])
                 elif kind == 'paste':
                     try:
@@ -669,16 +686,6 @@ class App:
                         if self.volume_held.get(item['repeat_vk']) != item['token']: continue
                 if item['type'] == 'crop':
                     threading.Thread(target=self.capture_worker, args=(serial, adb, item['capture_token'], item['generation']), daemon=True).start()
-                    continue
-                if item['type'] == 'wheel_touch':
-                    try:
-                        if item['generation'] != self.generation or not self.active: continue
-                        x1, y1, x2, y2 = wheel_bounds(item['x'], item['y'], item['delta'], item['width'], item['height'])
-                        subprocess.run([adb, '-s', serial, 'shell', 'input', 'touchscreen', 'swipe', str(x1), str(y1), str(x2), str(y2), '120'], capture_output=True, timeout=2, creationflags=0x08000000)
-                    except (OSError, subprocess.TimeoutExpired, ValueError) as error:
-                        message = str(error)
-                        self.post_ui(lambda message=message: self.status.set('兼容滚动失败：' + message))
-                    finally: item['pending'].clear()
                     continue
                 if item['type'] == 'touch_swipe':
                     x1, y1 = item['start']; x2, y2 = item['end']
@@ -979,14 +986,15 @@ class App:
         if self.active:
             if msg == 0x201:
                 self.drag_start = (self.x, self.y)
+                self.drag_started_at = time.monotonic()
                 self.touch_drag = self.touch_mode or any(k in self.keys for k in (0x10, 0xa0, 0xa1))
-                if self.touch_drag: self.send({'type': 'touch_down', 'x': self.x, 'y': self.y})
+                if self.touch_drag: self.send({'type': 'touch_down', 'x': self.x, 'y': self.y, 'pressed_at': self.drag_started_at})
                 else: self.send({'type': 'down', 'x': self.x, 'y': self.y})
             elif msg == 0x202:
                 start = self.drag_start
                 self.drag_start = None
                 if start and self.touch_drag:
-                    self.send({'type': 'touch_up'})
+                    self.send({'type': 'touch_up', 'released_at': time.monotonic()})
                     self.x, self.y = start; self.raw_x, self.raw_y = start
                 else: self.send({'type': 'up', 'x': self.x, 'y': self.y})
                 self.touch_drag = False

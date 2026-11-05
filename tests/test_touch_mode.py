@@ -22,7 +22,7 @@ class TouchModeTest(unittest.TestCase):
             closed=False
             def touch(self,*args):calls.append(args)
         class Hid:
-            def cursor_position(self):return (100,200)
+            def cursor_position(self, timeout=1.5):return (100,200)
             def move_delta(self,*args):raise AssertionError('mouse movement during touch')
         a.clipboard_bridge=Bridge();q=CommandQueue()
         for item in [{'type':'touch_down','x':10,'y':20},{'type':'move','dx':20,'dy':50},{'type':'touch_up'},None]:q.put_nowait(item)

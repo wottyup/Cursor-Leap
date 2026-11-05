@@ -211,6 +211,8 @@ class App:
         self.disconnect(keep_hid=False)
         self.status.set(message)
     def poll_edge(self):
+        if self.active:
+            self.reconcile_input_release()
         if self.running and not self.active:
             point = w.POINT()
             if u.GetCursorPos(c.byref(point)):
@@ -938,8 +940,22 @@ class App:
         x, y = self.pc_return or self.anchor
         self.last = (x, y)
         self.post_ui(self.finish_leave)
+    def reconcile_input_release(self):
+        # Check outside the hook: GetAsyncKeyState is updated after hook delivery.
+        for vk in (0x10, 0xa0, 0xa1):
+            if vk in self.keys and not u.GetAsyncKeyState(vk) & 0x8000:
+                self.keys.discard(vk)
+                self.send({'type': 'key', 'vk': vk, 'down': False})
+        if self.drag_start is not None and not u.GetAsyncKeyState(0x01) & 0x8000:
+            self.send({'type': 'touch_up' if self.touch_drag else 'up', 'x': self.x, 'y': self.y})
+            self.drag_start = None
+            self.touch_drag = False
+
     def query_edge_position(self, hid, generation, entry):
-        point = hid.cursor_position()
+        try:
+            point = hid.cursor_position()
+        except Exception:
+            point = None
         self.post_ui(lambda: self.finish_edge_probe(generation, entry, point))
     def finish_edge_probe(self, generation, entry, point):
         if generation != self.generation or entry != self.entry_id or not self.active: return

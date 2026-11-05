@@ -7,7 +7,6 @@ import subprocess
 import sys
 import threading
 import time
-from wheel_gesture import wheel_bounds
 
 
 class ClipboardBridge:
@@ -28,25 +27,6 @@ class ClipboardBridge:
         pressure = 0 if action in (1, 3) else 0xffff
         message = struct.pack('>BBQiiHHHII', 2, action, 0xfffffffffffffffe, x, y, width, height, pressure, 0, 0)
         with self.send_lock: self.sock.sendall(message)
-
-    def swipe_vertical(self, x, y, delta, width, height, cancelled):
-        if not delta or cancelled(): return
-        x1, y1, x2, y2 = wheel_bounds(x, y, delta, width, height)
-        pressed = False
-        try:
-            pressed = True
-            self.touch(0, x1, y1, width, height)
-            started = time.monotonic()
-            for step in range(1, 6):
-                time.sleep(max(0, started + step * .08 / 5 - time.monotonic()))
-                if cancelled(): return
-                self.touch(2, x1, y1 + (y2 - y1) * step / 5, width, height)
-            self.touch(1, x2, y2, width, height)
-            pressed = False
-        finally:
-            if pressed:
-                try: self.touch(3, x1, y1, width, height)
-                except OSError: pass
 
     def swipe_horizontal(self, direction, width, height, cancel):
         """Swipe inside the screen: -1 = previous image, +1 = next image."""

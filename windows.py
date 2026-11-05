@@ -7,7 +7,6 @@ import win32clipboard
 from collections import deque
 from hid_backend import HidBackend
 from hid_session import HidSession
-from drag_pointer import DragPointer
 from clipboard_bridge import ClipboardBridge
 from video_frames import VideoFrames
 import tkinter as tk
@@ -34,8 +33,6 @@ class CommandQueue:
                 self.items[-1]['dx'] += item['dx']
                 self.items[-1]['dy'] += item['dy']
                 self.items[-1]['queued_at'] = item.get('queued_at', time.monotonic())
-            elif item is not None and item.get('type') in ('scroll', 'wheel_touch') and self.items and self.items[-1] is not None and self.items[-1].get('type') == item['type']:
-                self.items[-1]['delta'] += item['delta']
             else:
                 if len(self.items) >= 256: raise queue.Full
                 self.items.append(item)
@@ -72,7 +69,6 @@ class App:
         self.serial = None; self.port = None; self.keys = set(); self.last = None
         self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
         self.hid_session = HidSession()
-        self.touch_indicator = None
         self.sender_thread = None
         self.clipboard_bridge = None
         self.clone_port = None
@@ -101,8 +97,6 @@ class App:
         self.raw_x = self.raw_y = 0
         self.moving_toward_exit = False
         self.touch_drag = False
-        self.touch_mode = True
-        self.scroll_speed = 1.0
         self.sender_pending_since = None
         self.sender_pending_kind = None
         self.sender_progress_at = time.monotonic()
@@ -399,8 +393,6 @@ class App:
             if overlay: overlay.close()
             threading.Thread(target=hid.close, daemon=True).start(); return
         self.connecting = False; self.serial = serial; self.pw, self.ph = width, height; self.hid = hid
-        self.touch_indicator = DragPointer(hid.adb, serial)
-        threading.Thread(target=self.enable_touch_indicator, args=(self.touch_indicator,), daemon=True).start()
         self.phone_position = None
         self.overlay = overlay; self.port = port
         self.brightness_value = brightness
@@ -415,18 +407,6 @@ class App:
             threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         self.status.set('已连接，移动鼠标到所选电脑边缘')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
-    def enable_touch_indicator(self, indicator):
-        try: indicator.run()
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            self.post_ui(lambda: self.status.set('拖动箭头不可用，请更新手机 App 并允许悬浮窗') if self.touch_indicator is indicator and self.running else None)
-    def close_touch_indicator(self, indicator):
-        try: indicator.close()
-        except (OSError, ValueError, subprocess.TimeoutExpired): pass
-    def set_touch_mode(self, enabled):
-        self.touch_mode = enabled
-    def update_drag_pointer(self, visible, x=0, y=0):
-        indicator = getattr(self, 'touch_indicator', None)
-        if indicator: indicator.update(visible, x, y)
     def start_video_frames(self, adb, serial, generation):
         video = VideoFrames(adb, serial)
         try:
@@ -530,8 +510,6 @@ class App:
         touch_pressed = False
         touch_x = touch_y = 0
         touch_bridge = None
-        touch_started_at = None
-        physical_down_at = None
         try:
             while True:
                 item = out.get()
@@ -550,27 +528,18 @@ class App:
                         touch_x = max(0, min(self.pw - 1, touch_x + item['dx']))
                         touch_y = max(0, min(self.ph - 1, touch_y + item['dy']))
                         touch_bridge.touch(2, touch_x, touch_y, self.pw, self.ph)
-                        self.update_drag_pointer(True, touch_x, touch_y)
                     else: hid.move_delta(item['dx'], item['dy'])
                 elif kind == 'touch_down':
                     touch_bridge = self.clipboard_bridge
                     if not touch_bridge or touch_bridge.closed:
                         self.post_ui(lambda: self.status.set('触摸滑动通道未连接，请重新连接手机'))
                         continue
-                    point = hid.cursor_position(timeout=0.15) or (item['x'], item['y'])
+                    point = hid.cursor_position() or (item['x'], item['y'])
                     touch_x, touch_y = point
-                    physical_down_at = item.get('pressed_at', time.monotonic())
-                    touch_started_at = time.monotonic()
-                    touch_pressed = True
                     touch_bridge.touch(0, touch_x, touch_y, self.pw, self.ph)
-                    self.update_drag_pointer(True, touch_x, touch_y)
+                    touch_pressed = True
                 elif kind == 'touch_up':
-                    if touch_pressed:
-                        held = item.get('released_at', time.monotonic()) - physical_down_at
-                        remaining = min(max(0, held), .8) - (time.monotonic() - touch_started_at)
-                        if remaining > 0: time.sleep(remaining)
-                        touch_bridge.touch(1, touch_x, touch_y, self.pw, self.ph)
-                        self.update_drag_pointer(False)
+                    if touch_pressed: touch_bridge.touch(1, touch_x, touch_y, self.pw, self.ph)
                     touch_pressed = False
                 elif kind == 'edge_probe':
                     threading.Thread(target=self.query_edge_position, args=(hid, generation, item['entry']), daemon=True).start()
@@ -583,12 +552,7 @@ class App:
                     end_x, end_y = item['end']
                     self.actions.put_nowait({'type': 'touch_swipe', 'start': (start_x, start_y), 'end': (end_x, end_y)})
                 elif kind == 'back': self.actions.put_nowait({'type': 'android', 'code': 4})
-                elif kind in ('scroll', 'wheel_touch'):
-                    if touch_pressed or hid.buttons or self.capture_token is not None: continue
-                    bridge = self.clipboard_bridge
-                    if not bridge or bridge.closed: continue
-                    bridge.swipe_vertical(item['x'], item['y'], item['delta'] * self.scroll_speed, self.pw, self.ph,
-                        lambda: generation != self.generation or not self.running or not self.active)
+                elif kind == 'scroll': hid.mouse(hid.x, hid.y, self.pw, self.ph, wheel=1 if item['delta'] > 0 else -1)
                 elif kind == 'key': hid.keyboard(item['vk'], item['down'])
                 elif kind == 'paste':
                     try:
@@ -646,7 +610,6 @@ class App:
         finally:
             self.sender_pending_since = None
             self.sender_pending_kind = None
-            self.update_drag_pointer(False)
             if touch_pressed:
                 try: touch_bridge.touch(3, touch_x, touch_y, self.pw, self.ph)
                 except (OSError, ValueError): pass
@@ -821,9 +784,6 @@ class App:
         self.status.set('已复制手机准备的文字到电脑')
     def disconnect(self, keep_hid=True):
         self.generation += 1; self.connecting = False
-        if self.touch_indicator:
-            indicator, self.touch_indicator = self.touch_indicator, None
-            threading.Thread(target=self.close_touch_indicator, args=(indicator,), daemon=True).start()
         self.sender_pending_since = None
         self.sender_pending_kind = None
         self.cancel_image_navigation()
@@ -948,7 +908,6 @@ class App:
         self.raw_x, self.raw_y = point
     def leave(self):
         if not self.active: return
-        self.update_drag_pointer(False)
         self.cancel_image_navigation()
         self.image_navigation_keys.clear()
         self.drag_start = None
@@ -962,10 +921,7 @@ class App:
         self.last = (x, y)
         self.post_ui(self.finish_leave)
     def query_edge_position(self, hid, generation, entry):
-        try:
-            point = hid.cursor_position()
-        except Exception:
-            point = None
+        point = hid.cursor_position()
         self.post_ui(lambda: self.finish_edge_probe(generation, entry, point))
     def finish_edge_probe(self, generation, entry, point):
         if generation != self.generation or entry != self.entry_id or not self.active: return
@@ -1001,21 +957,19 @@ class App:
         if self.active:
             if msg == 0x201:
                 self.drag_start = (self.x, self.y)
-                self.drag_started_at = time.monotonic()
-                self.touch_drag = self.touch_mode or any(k in self.keys for k in (0x10, 0xa0, 0xa1))
-                if self.touch_drag: self.send({'type': 'touch_down', 'x': self.x, 'y': self.y, 'pressed_at': self.drag_started_at})
+                self.touch_drag = 0x10 in self.keys or 0xa0 in self.keys or 0xa1 in self.keys
+                if self.touch_drag: self.send({'type': 'touch_down', 'x': self.x, 'y': self.y})
                 else: self.send({'type': 'down', 'x': self.x, 'y': self.y})
             elif msg == 0x202:
                 start = self.drag_start
                 self.drag_start = None
                 if start and self.touch_drag:
-                    self.send({'type': 'touch_up', 'released_at': time.monotonic()})
+                    self.send({'type': 'touch_up'})
                     self.x, self.y = start; self.raw_x, self.raw_y = start
                 else: self.send({'type': 'up', 'x': self.x, 'y': self.y})
                 self.touch_drag = False
             elif msg == 0x204: self.send({'type': 'back', 'x': self.x, 'y': self.y})
-            elif msg == 0x20a:
-                self.send({'type': 'wheel_touch', 'x': self.x, 'y': self.y, 'delta': c.c_short(d.data >> 16).value})
+            elif msg == 0x20a: self.send({'type': 'scroll', 'x': self.x, 'y': self.y, 'delta': c.c_short(d.data >> 16).value})
             return 1
         return u.CallNextHookEx(None, code, msg, ptr)
     def raw_move(self, mx, my):
@@ -1143,8 +1097,6 @@ def run_bridge():
             app.phone.set(next(label for label, value in app.sides.items() if value == message['value']))
         elif name == 'speed': app.speed.set(max(0.1, min(2.0, float(message.get('value', 1)))))
         elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
-        elif name == 'touch_mode': app.set_touch_mode(bool(message.get('enabled', True)))
-        elif name == 'scroll_speed': app.scroll_speed = max(0.2, min(3.0, float(message.get('value', 1))))
         elif name == 'clone_bridge': app.clone_bridge_enabled = bool(message.get('enabled', False))
         elif name == 'copy_to_phone': app.copy_to_phone()
         elif name == 'close': app.close()

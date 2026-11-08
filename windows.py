@@ -66,7 +66,7 @@ class App:
     sides = {'左': 'left', '右': 'right', '上': 'top', '下': 'bottom'}
     def __init__(self, root):
         self.root = root; self.running = False; self.active = False; self.sock = None
-        self.serial = None; self.port = None; self.keys = set(); self.last = None
+        self.serial = None; self.port = None; self.keys = set(); self.key_owners = {}; self.last = None
         self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
         self.hid_session = HidSession()
         self.sender_thread = None
@@ -156,10 +156,10 @@ class App:
         row = ttk.Frame(f); row.pack(fill='x', pady=3)
         ttk.Button(row, text='电脑文字 → 手机', command=self.copy_to_phone).pack(side='left')
         ttk.Label(f, textvariable=self.status).pack(anchor='w')
-        ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 手机框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动   |   Ctrl + Alt + Esc 返回电脑').pack(anchor='w', pady=12)
+        ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 手机框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动' + NL + 'Ctrl + Alt + F11 进入手机   |   Ctrl + Alt + F12 返回电脑' + NL + 'Ctrl + Alt + Esc 紧急返回电脑').pack(anchor='w', pady=12)
         self.mouse_cb = HOOK(self.mouse); self.key_cb = HOOK(self.keyboard)
         module = c.windll.kernel32.GetModuleHandleW(None)
-        self.module = module; self.hooks = []
+        self.module = module; self.mouse_hook = None; self.key_hook = None; self.phone_mouse_buttons = set()
         root.protocol('WM_DELETE_WINDOW', self.close); root.after(20, self.poll_ui); root.after(20, self.poll_edge); root.after(100, self.poll_sender); root.after(50, self.refresh)
         root.after(50, self.setup_raw_input)
     def setup_raw_input(self):
@@ -402,10 +402,14 @@ class App:
         threading.Thread(target=self.action_worker, args=(serial, self.actions, stop_actions), daemon=True).start()
         self.sender_thread = threading.Thread(target=self.sender, args=(hid, self.out, generation), daemon=True)
         self.sender_thread.start()
+        if not self.install_keyboard_hook():
+            self.disconnect(keep_hid=False)
+            self.status.set('键盘监听失败，请重新连接')
+            return
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         if self.clone_bridge_enabled:
             threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
-        self.status.set('已连接，移动鼠标到所选电脑边缘')
+        self.status.set('已连接，移动鼠标到电脑边缘或按 Ctrl + Alt + F11')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
     def start_video_frames(self, adb, serial, generation):
         video = VideoFrames(adb, serial)
@@ -879,11 +883,15 @@ class App:
         if self.active or not self.running: return
         if not self.raw_ready:
             self.status.set('无法启用鼠标输入，未进入手机'); return
+        if self.phone_mouse_buttons or any(u.GetAsyncKeyState(vk) & 0x8000 for vk in (0x01, 0x02, 0x04, 0x05, 0x06)):
+            self.status.set('请先松开鼠标按键，再进入手机'); return
         self.drag_start = None
         self.touch_drag = False
-        self.hooks = [u.SetWindowsHookExW(14, self.mouse_cb, self.module, 0), u.SetWindowsHookExW(13, self.key_cb, self.module, 0)]
-        if not all(self.hooks):
-            self.remove_hooks(); self.status.set('键鼠监听失败，无法进入手机'); return
+        if not self.key_hook:
+            self.status.set('键盘监听失败，无法进入手机'); return
+        self.mouse_hook = u.SetWindowsHookExW(14, self.mouse_cb, self.module, 0)
+        if not self.mouse_hook:
+            self.status.set('鼠标监听失败，无法进入手机'); return
         self.image_navigation_keys.clear()
         for vk in (0x25, 0x27):
             self.keys.discard(vk)
@@ -901,7 +909,19 @@ class App:
         self.last_raw_move_at = None
         self.active = True
         self.send({'type': 'enter', 'x': self.x, 'y': self.y, 'entry': self.entry_id})
-        self.status.set('正在控制手机 · Ctrl + Alt + Esc 返回')
+        self.status.set('正在控制手机 · Ctrl + Alt + F12 返回电脑')
+    def switch_screen(self, target, generation):
+        if generation != self.generation or not self.running: return
+        if target == 'phone' and not self.active:
+            if time.monotonic() < self.input_cooldown_until:
+                self.status.set('输入通道正在恢复，请稍后再试'); return
+            point = w.POINT()
+            if u.GetCursorPos(c.byref(point)):
+                self.enter(point.x, point.y)
+            else:
+                self.status.set('无法读取电脑鼠标位置，未进入手机')
+        elif target == 'pc' and self.active:
+            self.leave()
     def sync_entry_position(self, generation, entry, point):
         if generation != self.generation or entry != self.entry_id or not self.active or self.entry_moved: return
         self.x, self.y = point
@@ -910,16 +930,24 @@ class App:
         if not self.active: return
         self.cancel_image_navigation()
         self.image_navigation_keys.clear()
+        self.shortcut_keys.clear()
+        self.paste_key_held = False
+        with self.volume_lock: self.volume_held.clear()
+        # The phone receives a release-all below; held physical keys must not
+        # become new phone presses if the user switches back before releasing.
+        for vk, owner in self.key_owners.items():
+            if owner == 'phone': self.key_owners[vk] = 'retired'
         self.drag_start = None
         self.touch_drag = False
         self.active = False; self.send({'type': 'hide', 'x': self.x, 'y': self.y})
-        self.remove_hooks()
+        if not self.phone_mouse_buttons: self.remove_mouse_hook()
         self.sender_pending_since = None
         self.sender_pending_kind = None
         self.phone_position = (self.x, self.y)
         x, y = self.pc_return or self.anchor
         self.last = (x, y)
-        self.post_ui(self.finish_leave)
+        generation = self.generation
+        self.post_ui(lambda: self.finish_leave(generation))
     def query_edge_position(self, hid, generation, entry):
         point = hid.cursor_position()
         self.post_ui(lambda: self.finish_edge_probe(generation, entry, point))
@@ -940,24 +968,48 @@ class App:
             self.x, self.y = x, y; self.leave()
         else:
             self.raw_x, self.raw_y = x, y
-    def finish_leave(self):
-        if self.active: return
-        self.remove_hooks()
+    def finish_leave(self, generation):
+        if generation != self.generation or self.active or not self.running: return
         if not self.closing: self.status.set('已返回电脑')
+    def install_keyboard_hook(self):
+        self.keys.clear(); self.key_owners.clear()
+        # Remember keys already held by Windows before the listener was installed.
+        # Generic modifier VKs alias their left/right variants, so skip them.
+        for vk in range(8, 256):
+            if vk not in (0x10, 0x11, 0x12, 0x90) and u.GetAsyncKeyState(vk) & 0x8000:
+                self.keys.add(vk); self.key_owners[vk] = 'pc'
+        self.key_hook = u.SetWindowsHookExW(13, self.key_cb, self.module, 0)
+        return bool(self.key_hook)
+    def remove_mouse_hook(self):
+        if self.mouse_hook: u.UnhookWindowsHookEx(self.mouse_hook)
+        self.mouse_hook = None
     def remove_hooks(self):
-        for hook in self.hooks:
-            if hook: u.UnhookWindowsHookEx(hook)
-        self.hooks = []
+        self.remove_mouse_hook()
+        self.phone_mouse_buttons.clear()
+        if self.key_hook: u.UnhookWindowsHookEx(self.key_hook)
+        self.key_hook = None
+        self.keys.clear(); self.key_owners.clear()
     def mouse(self, code, msg, ptr):
         if code < 0: return u.CallNextHookEx(None, code, msg, ptr)
         d = c.cast(ptr, c.POINTER(Mouse)).contents
         if d.flags & 1: return u.CallNextHookEx(None, code, msg, ptr)
+        button = {0x201: 'left', 0x202: 'left', 0x204: 'right', 0x205: 'right',
+                  0x207: 'middle', 0x208: 'middle'}.get(msg)
+        if msg in (0x20b, 0x20c): button = 'x' + str(d.data >> 16)
+        button_down = msg in (0x201, 0x204, 0x207, 0x20b)
+        if not self.active and button and not button_down and button in self.phone_mouse_buttons:
+            self.phone_mouse_buttons.discard(button)
+            if not self.phone_mouse_buttons: self.remove_mouse_hook()
+            return 1
         px, py = d.pt.x, d.pt.y
         if msg == 0x200 and self.active: return 1
         if self.active:
+            if button:
+                if button_down: self.phone_mouse_buttons.add(button)
+                else: self.phone_mouse_buttons.discard(button)
             if msg == 0x201:
                 self.drag_start = (self.x, self.y)
-                self.touch_drag = 0x10 in self.keys or 0xa0 in self.keys or 0xa1 in self.keys
+                self.touch_drag = any(k in self.keys and self.key_owners.get(k) not in ('pc', 'retired') for k in (0x10, 0xa0, 0xa1))
                 if self.touch_drag: self.send({'type': 'touch_down', 'x': self.x, 'y': self.y})
                 else: self.send({'type': 'down', 'x': self.x, 'y': self.y})
             elif msg == 0x202:
@@ -997,8 +1049,37 @@ class App:
         was_down = d.vk in self.keys
         if down: self.keys.add(d.vk)
         else: self.keys.discard(d.vk)
+        owner = self.key_owners.get(d.vk)
+        if owner in ('shortcut', 'retired'):
+            if not down:
+                self.key_owners.pop(d.vk, None)
+                self.image_navigation_keys.discard(d.vk)
+            return 1
+        physical_ctrl = any(k in self.keys for k in (0x11, 0xa2, 0xa3))
+        physical_alt = any(k in self.keys for k in (0x12, 0xa4, 0xa5))
+        extra_modifier = any(k in self.keys for k in (0x10, 0xa0, 0xa1, 0x5b, 0x5c))
+        if down and not was_down and d.vk in (0x7a, 0x7b) and physical_ctrl and physical_alt and not extra_modifier:
+            self.key_owners[d.vk] = 'shortcut'
+            target = 'phone' if d.vk == 0x7a else 'pc'
+            generation = self.generation
+            self.post_ui(lambda: self.switch_screen(target, generation))
+            return 1
+        # A release follows the device that received the press, even if the
+        # pointer crossed screens while the key was held.
+        if owner == 'pc' or (owner is None and (not self.active or not down)):
+            if down: self.key_owners[d.vk] = 'pc'
+            else:
+                self.key_owners.pop(d.vk, None)
+                self.image_navigation_keys.discard(d.vk)
+            return u.CallNextHookEx(None, code, msg, ptr)
+        if owner == 'phone' and not self.active:
+            if not down: self.key_owners.pop(d.vk, None)
+            return 1
+        if down: self.key_owners[d.vk] = 'phone'
+        else: self.key_owners.pop(d.vk, None)
         if self.active:
-            ctrl = any(k in self.keys for k in (0x11, 0xa2, 0xa3)); alt = any(k in self.keys for k in (0x12, 0xa4, 0xa5))
+            ctrl = any(k in self.keys and self.key_owners.get(k) not in ('pc', 'retired') for k in (0x11, 0xa2, 0xa3))
+            alt = any(k in self.keys and self.key_owners.get(k) not in ('pc', 'retired') for k in (0x12, 0xa4, 0xa5))
             if d.vk in (0x43, 0x58) and down and ctrl and not alt:
                 self.phone_copy_sequence = u.GetClipboardSequenceNumber()
             if d.vk == 0x56 and self.paste_key_held:
@@ -1017,12 +1098,12 @@ class App:
             if d.vk in self.image_navigation_keys:
                 if not down: self.image_navigation_keys.discard(d.vk)
                 return 1
-            modified = ctrl or alt or any(k in self.keys for k in (0x10, 0xa0, 0xa1, 0x5b, 0x5c))
+            modified = ctrl or alt or any(k in self.keys and self.key_owners.get(k) not in ('pc', 'retired') for k in (0x10, 0xa0, 0xa1, 0x5b, 0x5c))
             if d.vk in (0x25, 0x27) and d.flags & 1 and down and not was_down and not modified and self.image_navigation_enabled:
                 self.image_navigation_keys.add(d.vk)
                 self.request_image_navigation(d.vk)
                 return 1
-            if down and d.vk == 0x1b and ctrl and alt: self.leave()
+            if down and d.vk == 0x1b and physical_ctrl and physical_alt: self.leave()
             elif d.vk == 0x0d:
                 if down and d.vk not in self.shortcut_keys:
                     self.shortcut_keys.add(d.vk)

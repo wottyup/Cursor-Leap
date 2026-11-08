@@ -5,7 +5,7 @@ from windows import App, Key
 
 class PasteTest(unittest.TestCase):
     def test_phone_copy_then_paste_and_new_pc_copy(self):
-        a=App.__new__(App);a.keys={0x11};a.active=True;a.paste_key_held=False
+        a=App.__new__(App);a.keys={0x11};a.key_owners={};a.active=True;a.paste_key_held=False
         a.phone_copy_sequence=None;a.image_navigation_keys=set();a.image_navigation_enabled=False
         a.shortcut_keys=set();sent=[];a.send=sent.append
         def key(vk,down):

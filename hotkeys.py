@@ -18,6 +18,9 @@ KEYS = {
     0x25: '←', 0x26: '↑', 0x27: '→', 0x28: '↓', 0x2d: 'Insert', 0x2e: 'Delete',
 }
 DEFAULTS = {'phone': {'key': 0x31, 'modifiers': 3}, 'pc': {'key': 0x32, 'modifiers': 3}}
+NUMPAD_SCANS = {0x52: 0x60, 0x4f: 0x61, 0x50: 0x62, 0x51: 0x63, 0x4b: 0x64,
+                0x4c: 0x65, 0x4d: 0x66, 0x47: 0x67, 0x48: 0x68, 0x49: 0x69, 0x53: 0x6e}
+NUMPAD_NAV_KEYS = {0x0c, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2d, 0x2e}
 
 
 def default_hotkeys():
@@ -49,6 +52,19 @@ def settings_path():
     return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'wotty-Cursor-Leap', 'hotkeys.json')
 
 
+def edge_settings_path():
+    return os.path.join(os.path.dirname(settings_path()), 'edge-switch.json')
+
+
+def load_edge_switch(path=None):
+    try:
+        with open(path or edge_settings_path(), 'r', encoding='utf-8') as source:
+            value = json.load(source).get('enabled')
+            return value if type(value) is bool else True
+    except (OSError, ValueError, TypeError, AttributeError):
+        return True
+
+
 def load_hotkeys(path=None):
     try:
         with open(path or settings_path(), 'r', encoding='utf-8') as source:
@@ -59,7 +75,17 @@ def load_hotkeys(path=None):
 
 def save_hotkeys(value, path=None):
     value = validate_hotkeys(value)
-    path = path or settings_path()
+    write_settings(value, path or settings_path())
+    return value
+
+
+def save_edge_switch(enabled, path=None):
+    if type(enabled) is not bool: raise ValueError('边缘切屏开关无效')
+    write_settings({'enabled': enabled}, path or edge_settings_path())
+    return enabled
+
+
+def write_settings(value, path):
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
     temporary = None
@@ -74,7 +100,14 @@ def save_hotkeys(value, path=None):
         if temporary:
             try: os.unlink(temporary)
             except OSError: pass
-    return value
+
+
+def normalize_hotkey_key(vk, scan, extended):
+    # With Num Lock off Windows reports keypad digits as non-extended
+    # navigation keys; the physical scan code keeps them distinguishable.
+    if not extended and vk in NUMPAD_NAV_KEYS:
+        return NUMPAD_SCANS.get(scan, vk)
+    return vk
 
 
 def match_hotkey(shortcut, key, keys):

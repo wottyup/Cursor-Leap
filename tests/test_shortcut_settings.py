@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from hotkeys import default_hotkeys, format_hotkey, load_hotkeys, match_hotkey, save_hotkeys, validate_hotkeys
+from hotkeys import default_hotkeys, format_hotkey, load_hotkeys, match_hotkey, normalize_hotkey_key, save_hotkeys, validate_hotkeys
 from windows import App
 
 
@@ -61,6 +61,16 @@ class ShortcutSettingsTest(unittest.TestCase):
         self.assertFalse(match_hotkey(shortcut, 0x31, {0xa2, 0xa5, 0x5b, 0x31}))
         self.assertFalse(match_hotkey(shortcut, 0x32, {0xa2, 0xa5, 0x32}))
 
+    def test_keypad_scan_codes_distinguish_navigation_cluster(self):
+        for vk, scan, expected in ((0x2d, 0x52, 0x60), (0x23, 0x4f, 0x61), (0x28, 0x50, 0x62),
+                                   (0x22, 0x51, 0x63), (0x25, 0x4b, 0x64), (0x0c, 0x4c, 0x65),
+                                   (0x27, 0x4d, 0x66), (0x24, 0x47, 0x67), (0x26, 0x48, 0x68),
+                                   (0x21, 0x49, 0x69), (0x2e, 0x53, 0x6e)):
+            with self.subTest(scan=scan):
+                self.assertEqual(normalize_hotkey_key(vk, scan, False), expected)
+                self.assertEqual(normalize_hotkey_key(vk, scan, True), vk)
+        self.assertEqual(normalize_hotkey_key(0x31, 0x02, False), 0x31)
+
     def test_apply_failure_keeps_running_configuration_and_reports_error(self):
         app = App.__new__(App)
         app.hotkeys = default_hotkeys(); app.status = Mock(); app.bridge_mode = True
@@ -87,6 +97,8 @@ class ShortcutSettingsTest(unittest.TestCase):
         app.hotkey_vars['phone'][1].set.assert_called_with('Q')
         self.assertEqual(app.emit_bridge.call_args.args[0]['type'], 'hotkeys')
         self.assertEqual(app.emit_bridge.call_args.args[0]['pc'], updated['pc'])
+        self.assertEqual(app.emit_bridge.call_args.args[0]['phone_label'], 'Ctrl + Q')
+        self.assertEqual(app.emit_bridge.call_args.args[0]['pc_label'], 'Ctrl + Shift + W')
 
 
 if __name__ == '__main__':

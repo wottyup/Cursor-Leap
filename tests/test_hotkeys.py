@@ -19,6 +19,7 @@ class HotkeyTest(unittest.TestCase):
         self.app = a = App.__new__(App)
         a.keys = set(); a.key_owners = {}
         a.hotkeys = {'phone': {'key': F11, 'modifiers': 3}, 'pc': {'key': F12, 'modifiers': 3}}
+        a.hotkey_capture = False; a.edge_switch_enabled = True; a.edge_revision = 0
         a.active = False; a.running = True; a.generation = 9; a.closing = False
         a.raw_ready = True; a.key_hook = 101; a.mouse_hook = None; a.phone_mouse_buttons = set()
         a.mouse_cb = object(); a.key_cb = object(); a.module = 1
@@ -49,8 +50,8 @@ class HotkeyTest(unittest.TestCase):
         value.x, value.y = 432, 123
         return 1
 
-    def key(self, vk, down=True, flags=0):
-        key = Key(); key.vk = vk; key.flags = flags
+    def key(self, vk, down=True, flags=0, scan=0):
+        key = Key(); key.vk = vk; key.flags = flags; key.scan = scan
         return self.app.keyboard(0, 0x100 if down else 0x101, ctypes.addressof(key))
 
     def mouse(self, message, data=0):
@@ -196,6 +197,16 @@ class HotkeyTest(unittest.TestCase):
         self.assertFalse(a.active)
         self.release_chord(0x32)
 
+    def test_shortcuts_still_switch_when_edge_switching_is_disabled(self):
+        a = self.app
+        a.edge_switch_enabled = False
+        self.chord(F11); self.flush()
+        self.assertTrue(a.active)
+        self.release_chord(F11)
+        self.chord(F12); self.flush()
+        self.assertFalse(a.active)
+        self.release_chord(F12)
+
     def test_single_function_key_and_extra_modifiers(self):
         a = self.app
         a.hotkeys = {'phone': {'key': 0x79, 'modifiers': 0}, 'pc': {'key': 0x31, 'modifiers': 1}}
@@ -205,6 +216,46 @@ class HotkeyTest(unittest.TestCase):
         self.assertEqual(self.key(0x79), 1)
         self.flush()
         self.assertTrue(a.active)
+
+    def test_keypad_shortcuts_work_with_numlock_on_and_off(self):
+        a = self.app
+        a.hotkeys = {'phone': {'key': 0x61, 'modifiers': 1}, 'pc': {'key': 0x62, 'modifiers': 1}}
+        self.key(CTRL)
+        self.assertEqual(self.key(0x23, flags=1, scan=0x4f), PASSED)  # Dedicated End.
+        self.key(0x23, False, flags=1, scan=0x4f)
+        self.assertEqual(self.key(0x31), PASSED)  # Main keyboard 1 is distinct.
+        self.key(0x31, False)
+        self.assertEqual(self.key(0x23, scan=0x4f), 1)  # Keypad 1 with Num Lock off.
+        self.flush()
+        self.assertTrue(a.active)
+        self.key(0x23, False, scan=0x4f); self.key(CTRL, False)
+        self.key(CTRL)
+        self.assertEqual(self.key(0x62, scan=0x50), 1)  # Keypad 2 with Num Lock on.
+        self.flush()
+        self.assertFalse(a.active)
+
+    def test_capture_suspends_shortcuts_until_release_and_resumes(self):
+        a = self.app
+        a.bridge_mode = True; a.emit_bridge = Mock()
+        a.set_hotkey_capture(True, 42)
+        self.assertEqual(a.emit_bridge.call_args.args[0], {'type': 'hotkey_capture', 'enabled': True, 'token': 42, 'error': None})
+        self.assertEqual(self.chord(F11), PASSED)
+        self.flush(); self.assertFalse(a.active)
+        a.set_hotkey_capture(False, 43)
+        self.assertEqual(self.key(F11), PASSED)  # Auto-repeat of the recording key is ignored.
+        self.assertEqual(self.key(F11, False), PASSED)
+        self.assertEqual(self.key(F11), 1)
+        self.flush(); self.assertTrue(a.active)
+
+    def test_recording_is_rejected_while_phone_has_control(self):
+        a = self.app
+        a.bridge_mode = True; a.emit_bridge = Mock()
+        a.enter(20, 30)
+        a.set_hotkey_capture(True, 9)
+        event = a.emit_bridge.call_args.args[0]
+        self.assertFalse(event['enabled'])
+        self.assertIn('切回电脑', event['error'])
+        self.assertFalse(a.hotkey_capture)
 
     def test_emergency_escape_works_while_pc_modifiers_are_still_held(self):
         self.chord(F11); self.flush()

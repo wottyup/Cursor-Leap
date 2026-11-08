@@ -9,7 +9,8 @@ from hid_backend import HidBackend
 from hid_session import HidSession
 from clipboard_bridge import ClipboardBridge
 from video_frames import VideoFrames
-from hotkeys import KEYS, MODIFIERS, default_hotkeys, format_hotkey, load_hotkeys, match_hotkey, save_hotkeys
+from hotkeys import (KEYS, MODIFIERS, default_hotkeys, format_hotkey, load_edge_switch, load_hotkeys,
+                     match_hotkey, normalize_hotkey_key, save_edge_switch, save_hotkeys)
 import tkinter as tk
 from tkinter import ttk, messagebox, colorchooser
 
@@ -69,6 +70,8 @@ class App:
         self.root = root; self.running = False; self.active = False; self.sock = None
         self.serial = None; self.port = None; self.keys = set(); self.key_owners = {}; self.last = None
         self.hotkeys = load_hotkeys()
+        self.hotkey_capture = False
+        self.edge_switch_enabled = load_edge_switch(); self.edge_revision = 0
         self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
         self.hid_session = HidSession()
         self.sender_thread = None
@@ -113,7 +116,7 @@ class App:
         self.pc = tk.StringVar(value='右'); self.phone = tk.StringVar(value='左')
         self.speed = tk.DoubleVar(value=1.0)
         self.cursor_size = tk.IntVar(value=36); self.cursor_color = '#FFFFFF'
-        root.title('键鼠跨屏 · wotty-Cursor-Leap'); root.geometry('680x820')
+        root.title('键鼠跨屏 · wotty-Cursor-Leap'); root.geometry('680x860')
         icon_path = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), 'phone-bridge.ico')
         if os.path.isfile(icon_path): root.iconbitmap(icon_path)
         f = ttk.Frame(root, padding=20); f.pack(fill='both', expand=True)
@@ -149,6 +152,9 @@ class App:
         self.image_navigation = tk.BooleanVar(value=self.image_navigation_enabled)
         ttk.Checkbutton(f, text='左右方向键切图（控制手机时：← 上一张，→ 下一张）',
                         variable=self.image_navigation, command=self.change_image_navigation).pack(anchor='w', pady=(4, 0))
+        self.edge_switch = tk.BooleanVar(value=self.edge_switch_enabled)
+        ttk.Checkbutton(f, text='启用鼠标边缘切屏（关闭后使用快捷键）', variable=self.edge_switch,
+                        command=lambda: self.apply_edge_switch(self.edge_switch.get())).pack(anchor='w', pady=(4, 0))
         self.pc.trace_add('write', lambda *_: setattr(self, 'pc_edge', self.sides[self.pc.get()]))
         self.phone.trace_add('write', lambda *_: setattr(self, 'phone_edge', self.sides[self.phone.get()]))
         ttk.Label(f, text='支持 USB 或无线 ADB；使用手机系统指针').pack(anchor='w', pady=8)
@@ -225,7 +231,7 @@ class App:
         self.disconnect(keep_hid=False)
         self.status.set(message)
     def poll_edge(self):
-        if self.running and not self.active:
+        if self.running and not self.active and self.edge_switch_enabled and not self.hotkey_capture:
             point = w.POINT()
             if u.GetCursorPos(c.byref(point)):
                 px, py = point.x, point.y
@@ -235,6 +241,8 @@ class App:
                     if time.monotonic() >= self.input_cooldown_until and (side == 'left' and px <= 0 and px < lx or side == 'right' and px >= self.width - 1 and px > lx or side == 'top' and py <= 0 and py < ly or side == 'bottom' and py >= self.height - 1 and py > ly):
                         self.enter(px, py)
                 self.last = (px, py)
+        elif not self.active:
+            self.last = None
         if not self.closing: self.root.after(12, self.poll_edge)
     def adb(self, *args):
         bundled = os.path.join(getattr(sys, '_MEIPASS', ''), 'adb.exe')
@@ -367,10 +375,36 @@ class App:
         if getattr(self, 'bridge_mode', False):
             self.emit_bridge({'type': 'state', 'pc_edge': self.pc_edge, 'phone_edge': self.phone_edge,
                               'speed': self.speed_value, 'image_navigation': self.image_navigation_enabled,
-                              'running': self.running, 'device': self.device.get()})
+                              'edge_switch': self.edge_switch_enabled, 'running': self.running, 'device': self.device.get()})
+    def apply_edge_switch(self, enabled):
+        try: save_edge_switch(enabled)
+        except (OSError, ValueError) as error:
+            message = '保存边缘切屏设置失败：' + str(error)
+            self.edge_switch.set(self.edge_switch_enabled)
+            self.status.set(message)
+            if getattr(self, 'bridge_mode', False):
+                self.emit_bridge({'type': 'edge_switch', 'enabled': self.edge_switch_enabled, 'error': message})
+            return False
+        if enabled != self.edge_switch_enabled:
+            self.edge_revision += 1
+            self.edge_switch_enabled = enabled
+            self.exit_probe = False; self.edge_failures = 0; self.last = None
+        self.edge_switch.set(enabled)
+        self.status.set('已启用边缘切屏' if enabled else '已关闭边缘切屏，可用快捷键切换')
+        if getattr(self, 'bridge_mode', False):
+            self.emit_bridge({'type': 'edge_switch', 'enabled': enabled})
+        return True
+    def set_hotkey_capture(self, enabled, token):
+        if type(enabled) is not bool: raise ValueError('快捷键录入状态无效')
+        error = '请先将鼠标切回电脑再设置快捷键' if enabled and self.active else None
+        self.hotkey_capture = enabled and not error
+        self.last = None
+        if getattr(self, 'bridge_mode', False):
+            self.emit_bridge({'type': 'hotkey_capture', 'enabled': self.hotkey_capture, 'token': token, 'error': error})
     def emit_hotkeys(self):
         if getattr(self, 'bridge_mode', False):
             self.emit_bridge({'type': 'hotkeys', 'phone': self.hotkeys['phone'], 'pc': self.hotkeys['pc'],
+                              'phone_label': format_hotkey(self.hotkeys['phone']), 'pc_label': format_hotkey(self.hotkeys['pc']),
                               'keys': [{'value': value, 'label': label} for value, label in KEYS.items()],
                               'modifiers': [{'value': value, 'label': label} for value, label in MODIFIERS.items()]})
     def apply_tk_hotkeys(self):
@@ -451,7 +485,8 @@ class App:
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         if self.clone_bridge_enabled:
             threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
-        self.status.set('已连接，移动鼠标到电脑边缘或按 ' + format_hotkey(self.hotkeys['phone']))
+        method = ('移动鼠标到电脑边缘或按 ' if self.edge_switch_enabled else '按 ') + format_hotkey(self.hotkeys['phone'])
+        self.status.set('已连接，' + method + ' 进入手机')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
     def start_video_frames(self, adb, serial, generation):
         video = VideoFrames(adb, serial)
@@ -588,7 +623,8 @@ class App:
                     if touch_pressed: touch_bridge.touch(1, touch_x, touch_y, self.pw, self.ph)
                     touch_pressed = False
                 elif kind == 'edge_probe':
-                    threading.Thread(target=self.query_edge_position, args=(hid, generation, item['entry']), daemon=True).start()
+                    if self.edge_switch_enabled and item['revision'] == self.edge_revision:
+                        threading.Thread(target=self.query_edge_position, args=(hid, generation, item['entry'], item['revision']), daemon=True).start()
                 elif kind == 'enter':
                     hid.enter(item['x'], item['y'], self.pw, self.ph)
                 elif kind == 'down': hid.button(1)
@@ -990,11 +1026,11 @@ class App:
         self.last = (x, y)
         generation = self.generation
         self.post_ui(lambda: self.finish_leave(generation))
-    def query_edge_position(self, hid, generation, entry):
+    def query_edge_position(self, hid, generation, entry, revision):
         point = hid.cursor_position()
-        self.post_ui(lambda: self.finish_edge_probe(generation, entry, point))
-    def finish_edge_probe(self, generation, entry, point):
-        if generation != self.generation or entry != self.entry_id or not self.active: return
+        self.post_ui(lambda: self.finish_edge_probe(generation, entry, revision, point))
+    def finish_edge_probe(self, generation, entry, revision, point):
+        if generation != self.generation or entry != self.entry_id or revision != self.edge_revision or not self.edge_switch_enabled or not self.active: return
         self.exit_probe = False
         if not self.moving_toward_exit or self.drag_start is not None: return
         if point is None:
@@ -1078,9 +1114,9 @@ class App:
         self.raw_x, self.raw_y = self.x, self.y
         self.send({'type': 'move', 'dx': dx, 'dy': dy, 'queued_at': time.monotonic()})
         beyond = (side == 'left' and nx < 0 and dx < 0 or side == 'right' and nx >= self.pw and dx > 0 or side == 'top' and ny < 0 and dy < 0 or side == 'bottom' and ny >= self.ph and dy > 0)
-        if beyond and not self.exit_probe and self.drag_start is None and time.monotonic() - self.edge_probe_at >= 0.2:
+        if self.edge_switch_enabled and beyond and not self.exit_probe and self.drag_start is None and time.monotonic() - self.edge_probe_at >= 0.2:
             self.exit_probe = True; self.edge_probe_at = time.monotonic()
-            self.send({'type': 'edge_probe', 'entry': self.entry_id})
+            self.send({'type': 'edge_probe', 'entry': self.entry_id, 'revision': self.edge_revision})
     def keyboard(self, code, msg, ptr):
         if code < 0: return u.CallNextHookEx(None, code, msg, ptr)
         d = c.cast(ptr, c.POINTER(Key)).contents
@@ -1099,7 +1135,8 @@ class App:
             return 1
         physical_ctrl = any(k in self.keys for k in (0x11, 0xa2, 0xa3))
         physical_alt = any(k in self.keys for k in (0x12, 0xa4, 0xa5))
-        target = next((name for name, shortcut in self.hotkeys.items() if match_hotkey(shortcut, d.vk, self.keys)), None) if down and not was_down else None
+        shortcut_key = normalize_hotkey_key(d.vk, d.scan, bool(d.flags & 1))
+        target = next((name for name, shortcut in self.hotkeys.items() if match_hotkey(shortcut, shortcut_key, self.keys)), None) if down and not was_down and not self.hotkey_capture else None
         if target:
             self.key_owners[d.vk] = 'shortcut'
             generation = self.generation
@@ -1206,6 +1243,8 @@ def run_bridge():
         if name == 'refresh': app.refresh()
         elif name == 'get_state': app.bridge_get_state()
         elif name == 'get_hotkeys': app.emit_hotkeys()
+        elif name == 'edge_switch': app.apply_edge_switch(message.get('enabled'))
+        elif name == 'hotkey_capture': app.set_hotkey_capture(message.get('enabled'), message.get('token'))
         elif name == 'set_hotkeys': app.apply_hotkeys({'phone': message.get('phone'), 'pc': message.get('pc')})
         elif name == 'reset_hotkeys': app.apply_hotkeys(default_hotkeys())
         elif name == 'select_device': app.device.set(str(message.get('serial', '')))

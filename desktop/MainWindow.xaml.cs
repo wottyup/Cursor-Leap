@@ -1,12 +1,15 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -19,6 +22,14 @@ public partial class MainWindow : Window
     private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
     private bool _engineReady;
     private bool _hotkeysLoaded;
+    private bool _updatingEdgeSwitch;
+    private string? _captureTarget;
+    private bool _captureReady;
+    private bool _captureSaving;
+    private int _captureToken;
+    private int _phoneKey, _phoneModifiers, _pcKey, _pcModifiers;
+    private string _phoneLabel = "正在读取…", _pcLabel = "正在读取…";
+    private readonly HashSet<int> _availableHotkeyKeys = new();
     private bool _closing;
     private bool _exitRequested;
     private bool _trayHintShown;
@@ -37,6 +48,8 @@ public partial class MainWindow : Window
         UpdateDirectionDiagram();
         DisconnectButton.IsEnabled = false;
         InitializeTray();
+        SourceInitialized += (_, _) => HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(HotkeyWindowProc);
+        Deactivated += (_, _) => { if (_captureTarget != null) { EndHotkeyCapture(); HotkeyFeedback.Text = "快捷键录入已取消。"; } };
         Application.Current.SessionEnding += (_, _) => _exitRequested = true;
         Closing += (_, e) =>
         {
@@ -98,6 +111,8 @@ public partial class MainWindow : Window
         if (!System.IO.File.Exists(path))
         {
             StatusText.Text = "缺少控制服务 CursorLeapEngine.exe";
+            HotkeyFeedback.Text = "控制服务未启动，无法设置快捷键。";
+            PhoneHotkeyButton.Content = "控制服务不可用"; PcHotkeyButton.Content = "控制服务不可用";
             return;
         }
         try
@@ -132,8 +147,11 @@ public partial class MainWindow : Window
                 {
                     _engineReady = false;
                     _hotkeysLoaded = false;
-                    SaveHotkeysButton.IsEnabled = false;
+                    _captureTarget = null; _captureReady = false; _captureSaving = false;
+                    PhoneHotkeyButton.IsEnabled = false; PhoneHotkeyButton.Content = "控制服务未运行";
+                    PcHotkeyButton.IsEnabled = false; PcHotkeyButton.Content = "控制服务未运行";
                     ResetHotkeysButton.IsEnabled = false;
+                    EdgeSwitch.IsEnabled = false;
                     if (IsLoaded) StatusText.Text = "控制服务已退出，请重新打开程序";
                 });
             };
@@ -141,7 +159,12 @@ public partial class MainWindow : Window
             _engine.BeginOutputReadLine();
             _engine.BeginErrorReadLine();
         }
-        catch (Exception ex) { StatusText.Text = "启动控制服务失败：" + ex.Message; }
+        catch (Exception ex)
+        {
+            StatusText.Text = "启动控制服务失败：" + ex.Message;
+            HotkeyFeedback.Text = "控制服务未启动，无法设置快捷键。";
+            PhoneHotkeyButton.Content = "控制服务不可用"; PcHotkeyButton.Content = "控制服务不可用";
+        }
     }
 
     private void StopEngine()
@@ -203,6 +226,7 @@ public partial class MainWindow : Window
                     _engineReady = true;
                     StatusText.Text = "控制服务已就绪，正在查找设备…";
                     PushSettings();
+                    Send(new { command = "get_state" });
                     Send(new { command = "get_hotkeys" });
                     Send(new { command = "refresh" });
                     break;
@@ -224,7 +248,16 @@ public partial class MainWindow : Window
                     ShowHotkeys(data);
                     break;
                 case "hotkey_error":
+                    _captureSaving = false;
                     HotkeyFeedback.Text = data.TryGetValue("message", out var error) ? error?.ToString() ?? "快捷键保存失败" : "快捷键保存失败";
+                    RenderHotkeyButtons();
+                    break;
+                case "hotkey_capture":
+                    ReceiveHotkeyCapture(data);
+                    break;
+                case "edge_switch":
+                    SetEdgeSwitch(Convert.ToBoolean(data["enabled"]));
+                    if (data.TryGetValue("error", out var edgeError) && edgeError != null) StatusText.Text = edgeError.ToString();
                     break;
                 case "screenshot":
                     if (data.TryGetValue("path", out var path) && path is string file)
@@ -248,6 +281,7 @@ public partial class MainWindow : Window
                     if (data.TryGetValue("phone_edge", out var phoneEdge)) SelectEdge(PhoneEdge, phoneEdge?.ToString());
                     if (data.TryGetValue("speed", out var speed)) SpeedSlider.Value = Convert.ToDouble(speed);
                     if (data.TryGetValue("image_navigation", out var navigation)) ImageNavigation.IsChecked = Convert.ToBoolean(navigation);
+                    if (data.TryGetValue("edge_switch", out var edgeSwitch)) SetEdgeSwitch(Convert.ToBoolean(edgeSwitch));
                     break;
             }
         }
@@ -260,57 +294,108 @@ public partial class MainWindow : Window
 
     private void ShowHotkeys(Dictionary<string, object> data)
     {
-        var keys = (object[])data["keys"];
-        var modifiers = (object[])data["modifiers"];
-        PopulateHotkeyOptions(PhoneHotkeyKey, keys);
-        PopulateHotkeyOptions(PcHotkeyKey, keys);
-        PopulateHotkeyOptions(PhoneHotkeyModifiers, modifiers);
-        PopulateHotkeyOptions(PcHotkeyModifiers, modifiers);
+        _availableHotkeyKeys.Clear();
+        foreach (Dictionary<string, object> key in (IEnumerable)data["keys"])
+            _availableHotkeyKeys.Add(Convert.ToInt32(key["value"]));
         var phone = (Dictionary<string, object>)data["phone"];
         var pc = (Dictionary<string, object>)data["pc"];
-        SelectHotkeyOption(PhoneHotkeyKey, Convert.ToInt32(phone["key"]));
-        SelectHotkeyOption(PhoneHotkeyModifiers, Convert.ToInt32(phone["modifiers"]));
-        SelectHotkeyOption(PcHotkeyKey, Convert.ToInt32(pc["key"]));
-        SelectHotkeyOption(PcHotkeyModifiers, Convert.ToInt32(pc["modifiers"]));
-        HotkeyFeedback.Text = _hotkeysLoaded ? "快捷键已保存，立即生效。" : "已读取快捷键。";
+        _phoneKey = Convert.ToInt32(phone["key"]); _phoneModifiers = Convert.ToInt32(phone["modifiers"]);
+        _pcKey = Convert.ToInt32(pc["key"]); _pcModifiers = Convert.ToInt32(pc["modifiers"]);
+        _phoneLabel = data["phone_label"]?.ToString() ?? "快捷键不可用";
+        _pcLabel = data["pc_label"]?.ToString() ?? "快捷键不可用";
+        var saved = _hotkeysLoaded;
         _hotkeysLoaded = true;
-        SaveHotkeysButton.IsEnabled = true;
+        if (_captureSaving) EndHotkeyCapture();
+        RenderHotkeyButtons();
+        PhoneHotkeyButton.IsEnabled = true;
+        PcHotkeyButton.IsEnabled = true;
         ResetHotkeysButton.IsEnabled = true;
+        HotkeyFeedback.Text = saved ? "快捷键已保存，立即生效。" : "点击快捷键后按下新组合。";
     }
 
-    private static void PopulateHotkeyOptions(ComboBox box, object[] options)
+    private void RenderHotkeyButtons()
     {
-        box.Items.Clear();
-        foreach (Dictionary<string, object> option in options)
-            box.Items.Add(new ComboBoxItem { Content = option["label"]?.ToString(), Tag = Convert.ToInt32(option["value"]) });
+        var prompt = _captureSaving ? "正在保存…" : _captureReady ? "请按下组合键…" : "准备录入…";
+        PhoneHotkeyButton.Content = _captureTarget == "phone" ? prompt : _phoneLabel;
+        PcHotkeyButton.Content = _captureTarget == "pc" ? prompt : _pcLabel;
     }
 
-    private static void SelectHotkeyOption(ComboBox box, int value)
-    {
-        foreach (ComboBoxItem item in box.Items)
-            if (item.Tag is int tag && tag == value) { box.SelectedItem = item; return; }
-        throw new ArgumentException("未找到快捷键选项");
-    }
+    private void RecordPhoneHotkey(object sender, RoutedEventArgs e) => BeginHotkeyCapture("phone");
+    private void RecordPcHotkey(object sender, RoutedEventArgs e) => BeginHotkeyCapture("pc");
 
-    private static int HotkeyOption(ComboBox box) =>
-        box.SelectedItem is ComboBoxItem item && item.Tag is int value ? value : throw new ArgumentException("请选择快捷键");
-
-    private void SaveHotkeys(object sender, RoutedEventArgs e)
+    private void BeginHotkeyCapture(string target)
     {
         if (!_engineReady || !_hotkeysLoaded) { HotkeyFeedback.Text = "控制服务尚未就绪"; return; }
-        try
+        EndHotkeyCapture();
+        _captureTarget = target; _captureReady = false; _captureSaving = false;
+        int token = ++_captureToken;
+        RenderHotkeyButtons();
+        HotkeyFeedback.Text = "正在准备录入…";
+        Send(new { command = "hotkey_capture", enabled = true, token });
+    }
+
+    private void ReceiveHotkeyCapture(Dictionary<string, object> data)
+    {
+        if (_captureTarget == null || Convert.ToInt32(data["token"]) != _captureToken) return;
+        if (!Convert.ToBoolean(data["enabled"]))
         {
-            var phone = new { key = HotkeyOption(PhoneHotkeyKey), modifiers = HotkeyOption(PhoneHotkeyModifiers) };
-            var pc = new { key = HotkeyOption(PcHotkeyKey), modifiers = HotkeyOption(PcHotkeyModifiers) };
-            HotkeyFeedback.Text = "正在保存…";
-            Send(new { command = "set_hotkeys", phone, pc });
+            string message = data.TryGetValue("error", out var error) ? error?.ToString() ?? "无法录入快捷键" : "无法录入快捷键";
+            EndHotkeyCapture(); HotkeyFeedback.Text = message; return;
         }
-        catch (ArgumentException error) { HotkeyFeedback.Text = error.Message; }
+        _captureReady = true;
+        RenderHotkeyButtons();
+        HotkeyFeedback.Text = "请按下新的组合键，按 Esc 取消。";
+        if (_captureTarget == "phone") PhoneHotkeyButton.Focus(); else PcHotkeyButton.Focus();
+    }
+
+    private void EndHotkeyCapture()
+    {
+        if (_captureTarget == null) return;
+        _captureTarget = null; _captureReady = false; _captureSaving = false;
+        int token = ++_captureToken;
+        if (_engineReady) Send(new { command = "hotkey_capture", enabled = false, token });
+        RenderHotkeyButtons();
+    }
+
+    [DllImport("user32.dll")]
+    private static extern short GetKeyState(int key);
+    private static bool KeyIsDown(int key) => (GetKeyState(key) & 0x8000) != 0;
+
+    private IntPtr HotkeyWindowProc(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (_captureTarget == null || !_captureReady || message != 0x100 && message != 0x101 && message != 0x104 && message != 0x105)
+            return IntPtr.Zero;
+        handled = true;
+        if (message == 0x101 || message == 0x105 || _captureSaving) return IntPtr.Zero;
+        long flags = lParam.ToInt64();
+        if ((flags & (1L << 30)) != 0) return IntPtr.Zero;
+        int vk = wParam.ToInt32();
+        if (vk == 0x1b) { EndHotkeyCapture(); HotkeyFeedback.Text = "快捷键录入已取消。"; return IntPtr.Zero; }
+        if (vk == 0x10 || vk == 0x11 || vk == 0x12 || vk >= 0xa0 && vk <= 0xa5) return IntPtr.Zero;
+        if (KeyIsDown(0x5b) || KeyIsDown(0x5c) || vk == 0x5b || vk == 0x5c)
+        {
+            HotkeyFeedback.Text = "不支持 Windows 系统键，请使用 Ctrl、Alt 或 Shift。"; return IntPtr.Zero;
+        }
+        int key = HotkeyKey.Normalize(vk, (int)((flags >> 16) & 0xff), (flags & (1L << 24)) != 0);
+        int modifiers = (KeyIsDown(0x11) ? 1 : 0) | (KeyIsDown(0x12) ? 2 : 0) | (KeyIsDown(0x10) ? 4 : 0);
+        if (!_availableHotkeyKeys.Contains(key) || modifiers == 0 && (key < 0x70 || key > 0x7b))
+        {
+            HotkeyFeedback.Text = "请使用 Ctrl、Alt 或 Shift 加其他按键，或单独按 F1～F12。"; return IntPtr.Zero;
+        }
+        var phone = new { key = _captureTarget == "phone" ? key : _phoneKey,
+                          modifiers = _captureTarget == "phone" ? modifiers : _phoneModifiers };
+        var pc = new { key = _captureTarget == "pc" ? key : _pcKey,
+                       modifiers = _captureTarget == "pc" ? modifiers : _pcModifiers };
+        _captureSaving = true; RenderHotkeyButtons();
+        HotkeyFeedback.Text = "正在保存…";
+        Send(new { command = "set_hotkeys", phone, pc });
+        return IntPtr.Zero;
     }
 
     private void ResetHotkeys(object sender, RoutedEventArgs e)
     {
         if (!_engineReady || !_hotkeysLoaded) { HotkeyFeedback.Text = "控制服务尚未就绪"; return; }
+        EndHotkeyCapture();
         HotkeyFeedback.Text = "正在恢复默认…";
         Send(new { command = "reset_hotkeys" });
     }
@@ -435,6 +520,21 @@ public partial class MainWindow : Window
         if (PcEdge is null || PhoneEdge is null) return;
         Send(new { command = "pc_edge", value = SelectedEdge(PcEdge) });
         Send(new { command = "phone_edge", value = SelectedEdge(PhoneEdge) });
+    }
+    private void SetEdgeSwitch(bool enabled)
+    {
+        _updatingEdgeSwitch = true;
+        EdgeSwitch.IsChecked = enabled;
+        _updatingEdgeSwitch = false;
+        EdgeSwitch.IsEnabled = true;
+        PcEdge.IsEnabled = enabled; PhoneEdge.IsEnabled = enabled;
+    }
+    private void EdgeSwitchChanged(object sender, RoutedEventArgs e)
+    {
+        if (EdgeSwitch is null || !_engineReady || _updatingEdgeSwitch) return;
+        bool enabled = EdgeSwitch.IsChecked == true;
+        EdgeSwitch.IsEnabled = false;
+        Send(new { command = "edge_switch", enabled });
     }
     private void SpeedChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {

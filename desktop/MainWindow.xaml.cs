@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private readonly object _writeLock = new();
     private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
     private bool _engineReady;
+    private bool _hotkeysLoaded;
     private bool _closing;
     private bool _exitRequested;
     private bool _trayHintShown;
@@ -130,6 +131,9 @@ public partial class MainWindow : Window
                 Dispatcher.BeginInvoke(() =>
                 {
                     _engineReady = false;
+                    _hotkeysLoaded = false;
+                    SaveHotkeysButton.IsEnabled = false;
+                    ResetHotkeysButton.IsEnabled = false;
                     if (IsLoaded) StatusText.Text = "控制服务已退出，请重新打开程序";
                 });
             };
@@ -199,6 +203,7 @@ public partial class MainWindow : Window
                     _engineReady = true;
                     StatusText.Text = "控制服务已就绪，正在查找设备…";
                     PushSettings();
+                    Send(new { command = "get_hotkeys" });
                     Send(new { command = "refresh" });
                     break;
                 case "status":
@@ -214,6 +219,12 @@ public partial class MainWindow : Window
                     var connected = Convert.ToBoolean(data["connected"]);
                     ConnectButton.IsEnabled = !connected;
                     DisconnectButton.IsEnabled = connected;
+                    break;
+                case "hotkeys":
+                    ShowHotkeys(data);
+                    break;
+                case "hotkey_error":
+                    HotkeyFeedback.Text = data.TryGetValue("message", out var error) ? error?.ToString() ?? "快捷键保存失败" : "快捷键保存失败";
                     break;
                 case "screenshot":
                     if (data.TryGetValue("path", out var path) && path is string file)
@@ -242,6 +253,66 @@ public partial class MainWindow : Window
         }
         catch (ArgumentException) { StatusText.Text = "控制服务消息格式错误"; }
         catch (InvalidOperationException) { StatusText.Text = "控制服务消息格式错误"; }
+        catch (InvalidCastException) { StatusText.Text = "控制服务消息格式错误"; }
+        catch (KeyNotFoundException) { StatusText.Text = "控制服务消息格式错误"; }
+        catch (FormatException) { StatusText.Text = "控制服务消息格式错误"; }
+    }
+
+    private void ShowHotkeys(Dictionary<string, object> data)
+    {
+        var keys = (object[])data["keys"];
+        var modifiers = (object[])data["modifiers"];
+        PopulateHotkeyOptions(PhoneHotkeyKey, keys);
+        PopulateHotkeyOptions(PcHotkeyKey, keys);
+        PopulateHotkeyOptions(PhoneHotkeyModifiers, modifiers);
+        PopulateHotkeyOptions(PcHotkeyModifiers, modifiers);
+        var phone = (Dictionary<string, object>)data["phone"];
+        var pc = (Dictionary<string, object>)data["pc"];
+        SelectHotkeyOption(PhoneHotkeyKey, Convert.ToInt32(phone["key"]));
+        SelectHotkeyOption(PhoneHotkeyModifiers, Convert.ToInt32(phone["modifiers"]));
+        SelectHotkeyOption(PcHotkeyKey, Convert.ToInt32(pc["key"]));
+        SelectHotkeyOption(PcHotkeyModifiers, Convert.ToInt32(pc["modifiers"]));
+        HotkeyFeedback.Text = _hotkeysLoaded ? "快捷键已保存，立即生效。" : "已读取快捷键。";
+        _hotkeysLoaded = true;
+        SaveHotkeysButton.IsEnabled = true;
+        ResetHotkeysButton.IsEnabled = true;
+    }
+
+    private static void PopulateHotkeyOptions(ComboBox box, object[] options)
+    {
+        box.Items.Clear();
+        foreach (Dictionary<string, object> option in options)
+            box.Items.Add(new ComboBoxItem { Content = option["label"]?.ToString(), Tag = Convert.ToInt32(option["value"]) });
+    }
+
+    private static void SelectHotkeyOption(ComboBox box, int value)
+    {
+        foreach (ComboBoxItem item in box.Items)
+            if (item.Tag is int tag && tag == value) { box.SelectedItem = item; return; }
+        throw new ArgumentException("未找到快捷键选项");
+    }
+
+    private static int HotkeyOption(ComboBox box) =>
+        box.SelectedItem is ComboBoxItem item && item.Tag is int value ? value : throw new ArgumentException("请选择快捷键");
+
+    private void SaveHotkeys(object sender, RoutedEventArgs e)
+    {
+        if (!_engineReady || !_hotkeysLoaded) { HotkeyFeedback.Text = "控制服务尚未就绪"; return; }
+        try
+        {
+            var phone = new { key = HotkeyOption(PhoneHotkeyKey), modifiers = HotkeyOption(PhoneHotkeyModifiers) };
+            var pc = new { key = HotkeyOption(PcHotkeyKey), modifiers = HotkeyOption(PcHotkeyModifiers) };
+            HotkeyFeedback.Text = "正在保存…";
+            Send(new { command = "set_hotkeys", phone, pc });
+        }
+        catch (ArgumentException error) { HotkeyFeedback.Text = error.Message; }
+    }
+
+    private void ResetHotkeys(object sender, RoutedEventArgs e)
+    {
+        if (!_engineReady || !_hotkeysLoaded) { HotkeyFeedback.Text = "控制服务尚未就绪"; return; }
+        HotkeyFeedback.Text = "正在恢复默认…";
+        Send(new { command = "reset_hotkeys" });
     }
 
     private void PushSettings()

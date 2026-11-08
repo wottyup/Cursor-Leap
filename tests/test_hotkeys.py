@@ -5,6 +5,7 @@ import unittest
 from collections import deque
 from unittest.mock import Mock, call, patch
 
+from hotkeys import default_hotkeys
 from windows import App, Key, Mouse
 
 
@@ -17,6 +18,7 @@ class HotkeyTest(unittest.TestCase):
     def setUp(self):
         self.app = a = App.__new__(App)
         a.keys = set(); a.key_owners = {}
+        a.hotkeys = {'phone': {'key': F11, 'modifiers': 3}, 'pc': {'key': F12, 'modifiers': 3}}
         a.active = False; a.running = True; a.generation = 9; a.closing = False
         a.raw_ready = True; a.key_hook = 101; a.mouse_hook = None; a.phone_mouse_buttons = set()
         a.mouse_cb = object(); a.key_cb = object(); a.module = 1
@@ -158,6 +160,51 @@ class HotkeyTest(unittest.TestCase):
             {'type': 'key', 'vk': F12, 'down': True},
             {'type': 'key', 'vk': F12, 'down': False},
         ])
+
+    def test_custom_shortcuts_take_effect_without_reconnecting(self):
+        a = self.app
+        updated = {'phone': {'key': 0x51, 'modifiers': 1}, 'pc': {'key': 0x57, 'modifiers': 5}}
+        a.hotkey_vars = {'phone': (Mock(), Mock()), 'pc': (Mock(), Mock())}
+        with patch('windows.save_hotkeys', return_value=updated):
+            self.assertTrue(a.apply_hotkeys(updated))
+        self.key(CTRL)
+        self.assertEqual(self.key(0x51), 1)  # Ctrl + Q
+        self.flush()
+        self.assertTrue(a.active)
+        self.assertEqual(self.key(0x51, False), 1)
+        self.assertEqual(self.key(CTRL, False), PASSED)
+        self.key(CTRL); self.key(SHIFT)
+        self.assertEqual(self.key(0x57), 1)  # Ctrl + Shift + W
+        self.flush()
+        self.assertFalse(a.active)
+        self.assertEqual(self.key(0x57, False), 1)
+        self.assertEqual(self.key(SHIFT, False), 1)
+        self.assertEqual(self.key(CTRL, False), 1)
+        self.assertEqual(self.chord(F11), PASSED)  # Previous shortcut no longer switches.
+        self.flush()
+        self.assertFalse(a.active)
+
+    def test_new_default_shortcuts_switch_both_directions(self):
+        a = self.app
+        a.hotkeys = default_hotkeys()
+        self.assertEqual(self.chord(0x31), 1)
+        self.flush()
+        self.assertTrue(a.active)
+        self.release_chord(0x31)
+        self.assertEqual(self.chord(0x32), 1)
+        self.flush()
+        self.assertFalse(a.active)
+        self.release_chord(0x32)
+
+    def test_single_function_key_and_extra_modifiers(self):
+        a = self.app
+        a.hotkeys = {'phone': {'key': 0x79, 'modifiers': 0}, 'pc': {'key': 0x31, 'modifiers': 1}}
+        self.key(CTRL)
+        self.assertEqual(self.key(0x79), PASSED)  # Ctrl + F10 is a different shortcut.
+        self.key(0x79, False); self.key(CTRL, False)
+        self.assertEqual(self.key(0x79), 1)
+        self.flush()
+        self.assertTrue(a.active)
 
     def test_emergency_escape_works_while_pc_modifiers_are_still_held(self):
         self.chord(F11); self.flush()

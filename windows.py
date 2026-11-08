@@ -9,6 +9,7 @@ from hid_backend import HidBackend
 from hid_session import HidSession
 from clipboard_bridge import ClipboardBridge
 from video_frames import VideoFrames
+from hotkeys import KEYS, MODIFIERS, default_hotkeys, format_hotkey, load_hotkeys, match_hotkey, save_hotkeys
 import tkinter as tk
 from tkinter import ttk, messagebox, colorchooser
 
@@ -67,6 +68,7 @@ class App:
     def __init__(self, root):
         self.root = root; self.running = False; self.active = False; self.sock = None
         self.serial = None; self.port = None; self.keys = set(); self.key_owners = {}; self.last = None
+        self.hotkeys = load_hotkeys()
         self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
         self.hid_session = HidSession()
         self.sender_thread = None
@@ -111,7 +113,7 @@ class App:
         self.pc = tk.StringVar(value='右'); self.phone = tk.StringVar(value='左')
         self.speed = tk.DoubleVar(value=1.0)
         self.cursor_size = tk.IntVar(value=36); self.cursor_color = '#FFFFFF'
-        root.title('键鼠跨屏 · wotty-Cursor-Leap'); root.geometry('620x700')
+        root.title('键鼠跨屏 · wotty-Cursor-Leap'); root.geometry('680x820')
         icon_path = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), 'phone-bridge.ico')
         if os.path.isfile(icon_path): root.iconbitmap(icon_path)
         f = ttk.Frame(root, padding=20); f.pack(fill='both', expand=True)
@@ -156,7 +158,21 @@ class App:
         row = ttk.Frame(f); row.pack(fill='x', pady=3)
         ttk.Button(row, text='电脑文字 → 手机', command=self.copy_to_phone).pack(side='left')
         ttk.Label(f, textvariable=self.status).pack(anchor='w')
-        ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 手机框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动' + NL + 'Ctrl + Alt + F11 进入手机   |   Ctrl + Alt + F12 返回电脑' + NL + 'Ctrl + Alt + Esc 紧急返回电脑').pack(anchor='w', pady=12)
+        ttk.Label(f, text='切屏快捷键（连接期间占用所选组合）').pack(anchor='w', pady=(10, 2))
+        self.hotkey_vars = {}
+        for target, label in (('phone', '进入手机'), ('pc', '返回电脑')):
+            row = ttk.Frame(f); row.pack(fill='x', pady=2)
+            ttk.Label(row, text=label, width=12).pack(side='left')
+            modifiers = tk.StringVar(value=MODIFIERS[self.hotkeys[target]['modifiers']])
+            key = tk.StringVar(value=KEYS[self.hotkeys[target]['key']])
+            ttk.Combobox(row, textvariable=modifiers, values=list(MODIFIERS.values()), state='readonly', width=20).pack(side='left', padx=(0, 8))
+            ttk.Combobox(row, textvariable=key, values=list(KEYS.values()), state='readonly', width=12).pack(side='left')
+            self.hotkey_vars[target] = (modifiers, key)
+        row = ttk.Frame(f); row.pack(fill='x', pady=(4, 0))
+        ttk.Button(row, text='保存快捷键', command=self.apply_tk_hotkeys).pack(side='left')
+        ttk.Button(row, text='恢复默认', command=lambda: self.apply_hotkeys(default_hotkeys())).pack(side='left', padx=8)
+        ttk.Label(f, text='无修饰键仅支持 F1～F12；所选组合在连接期间会被占用。').pack(anchor='w', pady=(4, 0))
+        ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 手机框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动   |   Ctrl + Alt + Esc 紧急返回电脑').pack(anchor='w', pady=12)
         self.mouse_cb = HOOK(self.mouse); self.key_cb = HOOK(self.keyboard)
         module = c.windll.kernel32.GetModuleHandleW(None)
         self.module = module; self.mouse_hook = None; self.key_hook = None; self.phone_mouse_buttons = set()
@@ -352,6 +368,32 @@ class App:
             self.emit_bridge({'type': 'state', 'pc_edge': self.pc_edge, 'phone_edge': self.phone_edge,
                               'speed': self.speed_value, 'image_navigation': self.image_navigation_enabled,
                               'running': self.running, 'device': self.device.get()})
+    def emit_hotkeys(self):
+        if getattr(self, 'bridge_mode', False):
+            self.emit_bridge({'type': 'hotkeys', 'phone': self.hotkeys['phone'], 'pc': self.hotkeys['pc'],
+                              'keys': [{'value': value, 'label': label} for value, label in KEYS.items()],
+                              'modifiers': [{'value': value, 'label': label} for value, label in MODIFIERS.items()]})
+    def apply_tk_hotkeys(self):
+        try:
+            value = {target: {'key': next(code for code, name in KEYS.items() if name == key.get()),
+                              'modifiers': next(code for code, name in MODIFIERS.items() if name == modifiers.get())}
+                     for target, (modifiers, key) in self.hotkey_vars.items()}
+        except StopIteration:
+            self.status.set('请选择有效的快捷键'); return
+        self.apply_hotkeys(value)
+    def apply_hotkeys(self, value):
+        try: updated = save_hotkeys(value)
+        except (OSError, ValueError) as error:
+            message = '保存快捷键失败：' + str(error)
+            self.status.set(message)
+            if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'hotkey_error', 'message': message})
+            return False
+        self.hotkeys = updated
+        for target, (modifiers, key) in self.hotkey_vars.items():
+            modifiers.set(MODIFIERS[updated[target]['modifiers']]); key.set(KEYS[updated[target]['key']])
+        self.status.set('快捷键已保存，立即生效')
+        self.emit_hotkeys()
+        return True
     def bridge_connect(self):
         if getattr(self, 'bridge_mode', False) and not self.device.get():
             self.status.set('请先选择 ADB 设备并授权调试')
@@ -409,7 +451,7 @@ class App:
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         if self.clone_bridge_enabled:
             threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
-        self.status.set('已连接，移动鼠标到电脑边缘或按 Ctrl + Alt + F11')
+        self.status.set('已连接，移动鼠标到电脑边缘或按 ' + format_hotkey(self.hotkeys['phone']))
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
     def start_video_frames(self, adb, serial, generation):
         video = VideoFrames(adb, serial)
@@ -909,7 +951,7 @@ class App:
         self.last_raw_move_at = None
         self.active = True
         self.send({'type': 'enter', 'x': self.x, 'y': self.y, 'entry': self.entry_id})
-        self.status.set('正在控制手机 · Ctrl + Alt + F12 返回电脑')
+        self.status.set('正在控制手机 · ' + format_hotkey(self.hotkeys['pc']) + ' 返回电脑')
     def switch_screen(self, target, generation):
         if generation != self.generation or not self.running: return
         if target == 'phone' and not self.active:
@@ -1057,10 +1099,9 @@ class App:
             return 1
         physical_ctrl = any(k in self.keys for k in (0x11, 0xa2, 0xa3))
         physical_alt = any(k in self.keys for k in (0x12, 0xa4, 0xa5))
-        extra_modifier = any(k in self.keys for k in (0x10, 0xa0, 0xa1, 0x5b, 0x5c))
-        if down and not was_down and d.vk in (0x7a, 0x7b) and physical_ctrl and physical_alt and not extra_modifier:
+        target = next((name for name, shortcut in self.hotkeys.items() if match_hotkey(shortcut, d.vk, self.keys)), None) if down and not was_down else None
+        if target:
             self.key_owners[d.vk] = 'shortcut'
-            target = 'phone' if d.vk == 0x7a else 'pc'
             generation = self.generation
             self.post_ui(lambda: self.switch_screen(target, generation))
             return 1
@@ -1164,6 +1205,9 @@ def run_bridge():
     def apply_command(name, message):
         if name == 'refresh': app.refresh()
         elif name == 'get_state': app.bridge_get_state()
+        elif name == 'get_hotkeys': app.emit_hotkeys()
+        elif name == 'set_hotkeys': app.apply_hotkeys({'phone': message.get('phone'), 'pc': message.get('pc')})
+        elif name == 'reset_hotkeys': app.apply_hotkeys(default_hotkeys())
         elif name == 'select_device': app.device.set(str(message.get('serial', '')))
         elif name == 'connect': app.bridge_connect()
         elif name == 'disconnect': app.disconnect()

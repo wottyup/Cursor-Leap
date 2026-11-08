@@ -234,6 +234,18 @@ class HotkeyTest(unittest.TestCase):
         self.flush()
         self.assertFalse(a.active)
 
+    def test_keypad_single_keys_switch_with_numlock_on_and_off(self):
+        a = self.app
+        a.edge_switch_enabled = False
+        a.hotkeys = {'phone': {'key': 0x61, 'modifiers': 0}, 'pc': {'key': 0x62, 'modifiers': 0}}
+        self.assertEqual(self.key(0x31), PASSED)  # Main keyboard 1 is not the keypad key.
+        self.key(0x31, False)
+        self.assertEqual(self.key(0x61, scan=0x4f), 1)  # Num Lock on.
+        self.flush(); self.assertTrue(a.active)
+        self.key(0x61, False, scan=0x4f)
+        self.assertEqual(self.key(0x28, scan=0x50), 1)  # Num Lock off.
+        self.flush(); self.assertFalse(a.active)
+
     def test_capture_suspends_shortcuts_until_release_and_resumes(self):
         a = self.app
         a.bridge_mode = True; a.emit_bridge = Mock()
@@ -245,6 +257,17 @@ class HotkeyTest(unittest.TestCase):
         self.assertEqual(self.key(F11), PASSED)  # Auto-repeat of the recording key is ignored.
         self.assertEqual(self.key(F11, False), PASSED)
         self.assertEqual(self.key(F11), 1)
+        self.flush(); self.assertTrue(a.active)
+
+    def test_recording_does_not_trigger_an_existing_single_keypad_shortcut(self):
+        a = self.app
+        a.hotkeys = {'phone': {'key': 0x61, 'modifiers': 0}, 'pc': {'key': 0x62, 'modifiers': 0}}
+        a.set_hotkey_capture(True, 1)
+        self.assertEqual(self.key(0x61, scan=0x4f), PASSED)
+        self.assertEqual(self.key(0x61, False, scan=0x4f), PASSED)
+        self.flush(); self.assertFalse(a.active)
+        a.set_hotkey_capture(False, 2)
+        self.assertEqual(self.key(0x61, scan=0x4f), 1)
         self.flush(); self.assertTrue(a.active)
 
     def test_recording_is_rejected_while_phone_has_control(self):

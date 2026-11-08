@@ -33,6 +33,7 @@ class ShortcutSettingsTest(unittest.TestCase):
     def test_invalid_duplicate_or_reserved_combinations_are_rejected(self):
         for invalid in (
             {'key': 0x41, 'modifiers': 0},  # Plain letters would hijack normal typing.
+            {'key': 0x31, 'modifiers': 0},  # Main keyboard digits also need a modifier.
             {'key': 0x1b, 'modifiers': 3},  # Emergency escape is reserved.
             {'key': 0x41, 'modifiers': 8},
             {'key': True, 'modifiers': 1},
@@ -42,6 +43,13 @@ class ShortcutSettingsTest(unittest.TestCase):
             with self.subTest(shortcut=invalid), self.assertRaises(ValueError): validate_hotkeys(pair)
         pair = default_hotkeys(); pair['pc'] = dict(pair['phone'])
         with self.assertRaises(ValueError): validate_hotkeys(pair)
+
+    def test_single_keypad_keys_are_valid_and_distinct(self):
+        pair = {'phone': {'key': 0x61, 'modifiers': 0}, 'pc': {'key': 0x62, 'modifiers': 0}}
+        self.assertEqual(validate_hotkeys(pair), pair)
+        self.assertEqual(format_hotkey(pair['phone']), '小键盘 1')
+        pair['pc']['key'] = 0x6b
+        self.assertEqual(validate_hotkeys(pair), pair)
 
     def test_failed_atomic_save_preserves_previous_configuration(self):
         with tempfile.TemporaryDirectory() as directory:

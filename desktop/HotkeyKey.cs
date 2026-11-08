@@ -2,6 +2,9 @@ namespace CursorLeap.Desktop;
 
 internal static class HotkeyKey
 {
+    internal static bool CanUseWithoutModifiers(int key) =>
+        key >= 0x60 && key <= 0x6b || key >= 0x6d && key <= 0x6f || key >= 0x70 && key <= 0x7b;
+
     // Num Lock off makes the keypad report navigation VKs. Extended keys are
     // the separate navigation cluster and must remain distinct.
     internal static int Normalize(int vk, int scan, bool extended)

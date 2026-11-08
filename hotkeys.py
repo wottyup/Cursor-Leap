@@ -27,6 +27,10 @@ def default_hotkeys():
     return {target: dict(shortcut) for target, shortcut in DEFAULTS.items()}
 
 
+def can_use_without_modifiers(key):
+    return key in KEYS and (0x60 <= key <= 0x6f or 0x70 <= key <= 0x7b)
+
+
 def validate_hotkeys(value):
     if not isinstance(value, dict): raise ValueError('快捷键配置无效')
     result = {}
@@ -36,8 +40,8 @@ def validate_hotkeys(value):
         key, modifiers = shortcut.get('key'), shortcut.get('modifiers')
         if type(key) is not int or key not in KEYS or type(modifiers) is not int or modifiers not in MODIFIERS:
             raise ValueError('快捷键包含不支持的按键')
-        if modifiers == 0 and not 0x70 <= key <= 0x7b:
-            raise ValueError('单独按键仅支持 F1～F12；其他按键请搭配 Ctrl、Alt 或 Shift')
+        if modifiers == 0 and not can_use_without_modifiers(key):
+            raise ValueError('单独按键支持 F1～F12 或小键盘；其他按键请搭配 Ctrl、Alt 或 Shift')
         result[target] = {'key': key, 'modifiers': modifiers}
     if result['phone'] == result['pc']: raise ValueError('进入手机和返回电脑不能使用相同快捷键')
     return result

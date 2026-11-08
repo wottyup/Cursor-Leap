@@ -177,7 +177,7 @@ class App:
         row = ttk.Frame(f); row.pack(fill='x', pady=(4, 0))
         ttk.Button(row, text='保存快捷键', command=self.apply_tk_hotkeys).pack(side='left')
         ttk.Button(row, text='恢复默认', command=lambda: self.apply_hotkeys(default_hotkeys())).pack(side='left', padx=8)
-        ttk.Label(f, text='无修饰键仅支持 F1～F12；所选组合在连接期间会被占用。').pack(anchor='w', pady=(4, 0))
+        ttk.Label(f, text='可单独使用 F1～F12 或小键盘；所选按键在连接期间会被占用。').pack(anchor='w', pady=(4, 0))
         ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 手机框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动   |   Ctrl + Alt + Esc 紧急返回电脑').pack(anchor='w', pady=12)
         self.mouse_cb = HOOK(self.mouse); self.key_cb = HOOK(self.keyboard)
         module = c.windll.kernel32.GetModuleHandleW(None)

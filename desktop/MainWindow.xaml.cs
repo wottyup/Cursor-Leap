@@ -378,9 +378,9 @@ public partial class MainWindow : Window
         }
         int key = HotkeyKey.Normalize(vk, (int)((flags >> 16) & 0xff), (flags & (1L << 24)) != 0);
         int modifiers = (KeyIsDown(0x11) ? 1 : 0) | (KeyIsDown(0x12) ? 2 : 0) | (KeyIsDown(0x10) ? 4 : 0);
-        if (!_availableHotkeyKeys.Contains(key) || modifiers == 0 && (key < 0x70 || key > 0x7b))
+        if (!_availableHotkeyKeys.Contains(key) || modifiers == 0 && !HotkeyKey.CanUseWithoutModifiers(key))
         {
-            HotkeyFeedback.Text = "请使用 Ctrl、Alt 或 Shift 加其他按键，或单独按 F1～F12。"; return IntPtr.Zero;
+            HotkeyFeedback.Text = "请按组合键，或单独按 F1～F12 / 小键盘按键。"; return IntPtr.Zero;
         }
         var phone = new { key = _captureTarget == "phone" ? key : _phoneKey,
                           modifiers = _captureTarget == "phone" ? modifiers : _phoneModifiers };

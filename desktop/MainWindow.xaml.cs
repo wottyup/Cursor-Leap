@@ -33,6 +33,12 @@ public partial class MainWindow : Window
     private bool _closing;
     private bool _exitRequested;
     private bool _trayHintShown;
+    private static readonly Brush EdgeBlue = new SolidColorBrush(Color.FromRgb(8, 120, 248));
+    private static readonly Brush EdgeGold = new SolidColorBrush(Color.FromRgb(213, 142, 24));
+    private static readonly Brush EdgeGray = new SolidColorBrush(Color.FromRgb(168, 184, 203));
+    private static readonly Brush PhoneActive = new SolidColorBrush(Color.FromRgb(231, 242, 255));
+    private static readonly Brush PhoneInactive = new SolidColorBrush(Color.FromRgb(241, 244, 247));
+    private static readonly Brush CaptionActive = new SolidColorBrush(Color.FromRgb(103, 120, 141));
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private System.Drawing.Icon? _trayImage;
     private readonly DispatcherTimer _speedTimer;
@@ -527,12 +533,30 @@ public partial class MainWindow : Window
         EdgeSwitch.IsChecked = enabled;
         _updatingEdgeSwitch = false;
         EdgeSwitch.IsEnabled = true;
+        SetEdgeControlsEnabled(enabled);
+    }
+    private void SetEdgeControlsEnabled(bool enabled)
+    {
+        if (!enabled) { PcEdge.IsDropDownOpen = false; PhoneEdge.IsDropDownOpen = false; }
         PcEdge.IsEnabled = enabled; PhoneEdge.IsEnabled = enabled;
+        PcEdgeLabel.IsEnabled = enabled; PhoneEdgeLabel.IsEnabled = enabled;
+        PcEdgeLabel.Opacity = enabled ? 1 : 0.45; PhoneEdgeLabel.Opacity = enabled ? 1 : 0.45;
+        EdgeDiagramContainer.IsEnabled = enabled;
+        EdgeDiagramContainer.Opacity = enabled ? 1 : 0.65;
+        var entryBrush = enabled ? EdgeBlue : EdgeGray;
+        var returnBrush = enabled ? EdgeGold : EdgeGray;
+        PhoneModel.BorderBrush = entryBrush; PhoneModel.Background = enabled ? PhoneActive : PhoneInactive;
+        DirectionLine.Stroke = entryBrush; ExitIndicator.Stroke = entryBrush;
+        DirectionArrow.Foreground = entryBrush; ExitPoint.Fill = entryBrush;
+        ReturnLine.Stroke = returnBrush; ReturnIndicator.Stroke = returnBrush;
+        ReturnArrow.Foreground = returnBrush; ReturnPoint.Fill = returnBrush;
+        DirectionCaption.Foreground = enabled ? CaptionActive : EdgeGray;
     }
     private void EdgeSwitchChanged(object sender, RoutedEventArgs e)
     {
         if (EdgeSwitch is null || !_engineReady || _updatingEdgeSwitch) return;
         bool enabled = EdgeSwitch.IsChecked == true;
+        SetEdgeControlsEnabled(enabled);
         EdgeSwitch.IsEnabled = false;
         Send(new { command = "edge_switch", enabled });
     }

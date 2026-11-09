@@ -158,6 +158,7 @@ public partial class MainWindow : Window
                     PcHotkeyButton.IsEnabled = false; PcHotkeyButton.Content = "控制服务未运行";
                     ResetHotkeysButton.IsEnabled = false;
                     EdgeSwitch.IsEnabled = false;
+                    HotkeySwitch.IsEnabled = false; HotkeySettings.IsEnabled = false;
                     if (IsLoaded) StatusText.Text = "控制服务已退出，请重新打开程序";
                 });
             };
@@ -261,6 +262,9 @@ public partial class MainWindow : Window
                 case "hotkey_capture":
                     ReceiveHotkeyCapture(data);
                     break;
+                case "hotkey_capture_cancelled":
+                    if (_captureTarget != null) { EndHotkeyCapture(); HotkeyFeedback.Text = "已切换模式，快捷键录入已取消。"; }
+                    break;
                 case "edge_switch":
                     SetEdgeSwitch(Convert.ToBoolean(data["enabled"]));
                     if (data.TryGetValue("error", out var edgeError) && edgeError != null) StatusText.Text = edgeError.ToString();
@@ -332,6 +336,7 @@ public partial class MainWindow : Window
     private void BeginHotkeyCapture(string target)
     {
         if (!_engineReady || !_hotkeysLoaded) { HotkeyFeedback.Text = "控制服务尚未就绪"; return; }
+        if (HotkeySwitch.IsChecked != true) { HotkeyFeedback.Text = "请先启用快捷键切屏"; return; }
         EndHotkeyCapture();
         _captureTarget = target; _captureReady = false; _captureSaving = false;
         int token = ++_captureToken;
@@ -401,6 +406,7 @@ public partial class MainWindow : Window
     private void ResetHotkeys(object sender, RoutedEventArgs e)
     {
         if (!_engineReady || !_hotkeysLoaded) { HotkeyFeedback.Text = "控制服务尚未就绪"; return; }
+        if (HotkeySwitch.IsChecked != true) { HotkeyFeedback.Text = "请先启用快捷键切屏"; return; }
         EndHotkeyCapture();
         HotkeyFeedback.Text = "正在恢复默认…";
         Send(new { command = "reset_hotkeys" });
@@ -531,9 +537,11 @@ public partial class MainWindow : Window
     {
         _updatingEdgeSwitch = true;
         EdgeSwitch.IsChecked = enabled;
+        HotkeySwitch.IsChecked = !enabled;
         _updatingEdgeSwitch = false;
-        EdgeSwitch.IsEnabled = true;
+        EdgeSwitch.IsEnabled = true; HotkeySwitch.IsEnabled = true;
         SetEdgeControlsEnabled(enabled);
+        SetHotkeyControlsEnabled(!enabled);
     }
     private void SetEdgeControlsEnabled(bool enabled)
     {
@@ -552,12 +560,22 @@ public partial class MainWindow : Window
         ReturnArrow.Foreground = returnBrush; ReturnPoint.Fill = returnBrush;
         DirectionCaption.Foreground = enabled ? CaptionActive : EdgeGray;
     }
-    private void EdgeSwitchChanged(object sender, RoutedEventArgs e)
+    private void SetHotkeyControlsEnabled(bool enabled)
     {
-        if (EdgeSwitch is null || !_engineReady || _updatingEdgeSwitch) return;
-        bool enabled = EdgeSwitch.IsChecked == true;
+        HotkeySettings.IsEnabled = enabled;
+        HotkeySettings.Opacity = enabled ? 1 : 0.55;
+    }
+    private void SwitchModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (EdgeSwitch is null || HotkeySwitch is null || !_engineReady || _updatingEdgeSwitch || sender is not RadioButton selected || selected.IsChecked != true) return;
+        bool enabled = ReferenceEquals(selected, EdgeSwitch);
+        if (_captureTarget != null) { EndHotkeyCapture(); HotkeyFeedback.Text = "已切换模式，快捷键录入已取消。"; }
+        _updatingEdgeSwitch = true;
+        EdgeSwitch.IsChecked = enabled; HotkeySwitch.IsChecked = !enabled;
+        _updatingEdgeSwitch = false;
         SetEdgeControlsEnabled(enabled);
-        EdgeSwitch.IsEnabled = false;
+        SetHotkeyControlsEnabled(!enabled);
+        EdgeSwitch.IsEnabled = false; HotkeySwitch.IsEnabled = false;
         Send(new { command = "edge_switch", enabled });
     }
     private void SpeedChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

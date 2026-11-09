@@ -28,7 +28,8 @@ class EdgeSwitchTest(unittest.TestCase):
         app = App.__new__(App)
         app.running = True; app.active = True; app.generation = 4; app.entry_id = 2
         app.edge_switch_enabled = True; app.edge_revision = 0; app.hotkey_capture = False
-        app.edge_switch = Mock(); app.status = Mock(); app.leave = Mock()
+        app.edge_switch = Mock(); app.switch_mode = Mock(); app.edge_options = []; app.hotkey_controls = []
+        app.status = Mock(); app.leave = Mock()
         app.exit_probe = False; app.edge_failures = 0; app.edge_probe_at = 0; app.last = None
         app.drag_start = None; app.moving_toward_exit = False
         app.speed_value = 1; app.phone_edge = 'left'; app.pw = 400; app.ph = 800

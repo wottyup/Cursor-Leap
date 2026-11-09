@@ -136,10 +136,12 @@ class App:
         ttk.Entry(row, textvariable=self.pair_code, width=8).pack(side='left')
         ttk.Button(row, text='配对', command=self.pair_wifi).pack(side='left', padx=8)
         ttk.Label(f, text='在手机“无线调试”查看 IP、端口和配对码；配对端口与连接端口可能不同。').pack(anchor='w', pady=(2, 6))
+        self.edge_options = []
         for label, variable in [('电脑进入手机的边缘', self.pc), ('手机返回电脑的边缘', self.phone)]:
             row = ttk.Frame(f); row.pack(fill='x', pady=8)
             ttk.Label(row, text=label, width=24).pack(side='left')
-            ttk.Combobox(row, textvariable=variable, values=list(self.sides), state='readonly', width=8).pack(side='left')
+            option = ttk.Combobox(row, textvariable=variable, values=list(self.sides), state='readonly', width=8)
+            option.pack(side='left'); self.edge_options.append(option)
         row = ttk.Frame(f); row.pack(fill='x', pady=6)
         ttk.Label(row, text='手机指针速度').pack(side='left')
         ttk.Scale(row, from_=0.1, to=2.0, variable=self.speed, orient='horizontal').pack(side='left', fill='x', expand=True, padx=10)
@@ -153,8 +155,9 @@ class App:
         ttk.Checkbutton(f, text='左右方向键切图（控制手机时：← 上一张，→ 下一张）',
                         variable=self.image_navigation, command=self.change_image_navigation).pack(anchor='w', pady=(4, 0))
         self.edge_switch = tk.BooleanVar(value=self.edge_switch_enabled)
-        ttk.Checkbutton(f, text='启用鼠标边缘切屏（关闭后使用快捷键）', variable=self.edge_switch,
-                        command=lambda: self.apply_edge_switch(self.edge_switch.get())).pack(anchor='w', pady=(4, 0))
+        self.switch_mode = tk.StringVar(value='edge' if self.edge_switch_enabled else 'hotkey')
+        ttk.Radiobutton(f, text='启用鼠标边缘切屏', variable=self.switch_mode, value='edge',
+                        command=lambda: self.apply_edge_switch(True)).pack(anchor='w', pady=(4, 0))
         self.pc.trace_add('write', lambda *_: setattr(self, 'pc_edge', self.sides[self.pc.get()]))
         self.phone.trace_add('write', lambda *_: setattr(self, 'phone_edge', self.sides[self.phone.get()]))
         ttk.Label(f, text='支持 USB 或无线 ADB；使用手机系统指针').pack(anchor='w', pady=8)
@@ -164,19 +167,24 @@ class App:
         row = ttk.Frame(f); row.pack(fill='x', pady=3)
         ttk.Button(row, text='电脑文字 → 手机', command=self.copy_to_phone).pack(side='left')
         ttk.Label(f, textvariable=self.status).pack(anchor='w')
-        ttk.Label(f, text='切屏快捷键（连接期间占用所选组合）').pack(anchor='w', pady=(10, 2))
-        self.hotkey_vars = {}
+        ttk.Radiobutton(f, text='启用快捷键切屏', variable=self.switch_mode, value='hotkey',
+                        command=lambda: self.apply_edge_switch(False)).pack(anchor='w', pady=(10, 2))
+        self.hotkey_vars = {}; self.hotkey_controls = []
         for target, label in (('phone', '进入手机'), ('pc', '返回电脑')):
             row = ttk.Frame(f); row.pack(fill='x', pady=2)
             ttk.Label(row, text=label, width=12).pack(side='left')
             modifiers = tk.StringVar(value=MODIFIERS[self.hotkeys[target]['modifiers']])
             key = tk.StringVar(value=KEYS[self.hotkeys[target]['key']])
-            ttk.Combobox(row, textvariable=modifiers, values=list(MODIFIERS.values()), state='readonly', width=20).pack(side='left', padx=(0, 8))
-            ttk.Combobox(row, textvariable=key, values=list(KEYS.values()), state='readonly', width=12).pack(side='left')
+            modifier_box = ttk.Combobox(row, textvariable=modifiers, values=list(MODIFIERS.values()), state='readonly', width=20)
+            modifier_box.pack(side='left', padx=(0, 8)); self.hotkey_controls.append((modifier_box, 'readonly'))
+            key_box = ttk.Combobox(row, textvariable=key, values=list(KEYS.values()), state='readonly', width=12)
+            key_box.pack(side='left'); self.hotkey_controls.append((key_box, 'readonly'))
             self.hotkey_vars[target] = (modifiers, key)
         row = ttk.Frame(f); row.pack(fill='x', pady=(4, 0))
-        ttk.Button(row, text='保存快捷键', command=self.apply_tk_hotkeys).pack(side='left')
-        ttk.Button(row, text='恢复默认', command=lambda: self.apply_hotkeys(default_hotkeys())).pack(side='left', padx=8)
+        save = ttk.Button(row, text='保存快捷键', command=self.apply_tk_hotkeys); save.pack(side='left')
+        reset = ttk.Button(row, text='恢复默认', command=lambda: self.apply_hotkeys(default_hotkeys())); reset.pack(side='left', padx=8)
+        self.hotkey_controls.extend(((save, 'normal'), (reset, 'normal')))
+        self.sync_tk_switch_mode()
         ttk.Label(f, text='可单独使用 F1～F12 或小键盘；所选按键在连接期间会被占用。').pack(anchor='w', pady=(4, 0))
         ttk.Label(f, text='手机快捷键：Enter 确定/发送   |   Esc / 鼠标右键 返回' + NL + 'F1 主页   |   F2 最近任务   |   F3 通知栏   |   F4 电源键' + NL + 'F5/F6 音量减/加   |   F7/F8 亮度减/加   |   F9 手机框选截图' + NL + 'Shift + 左键拖动：模拟手指滑动   |   Ctrl + Alt + Esc 紧急返回电脑').pack(anchor='w', pady=12)
         self.mouse_cb = HOOK(self.mouse); self.key_cb = HOOK(self.keyboard)
@@ -376,11 +384,16 @@ class App:
             self.emit_bridge({'type': 'state', 'pc_edge': self.pc_edge, 'phone_edge': self.phone_edge,
                               'speed': self.speed_value, 'image_navigation': self.image_navigation_enabled,
                               'edge_switch': self.edge_switch_enabled, 'running': self.running, 'device': self.device.get()})
+    def sync_tk_switch_mode(self):
+        self.edge_switch.set(self.edge_switch_enabled)
+        self.switch_mode.set('edge' if self.edge_switch_enabled else 'hotkey')
+        for option in self.edge_options: option.configure(state='readonly' if self.edge_switch_enabled else 'disabled')
+        for control, state in self.hotkey_controls: control.configure(state='disabled' if self.edge_switch_enabled else state)
     def apply_edge_switch(self, enabled):
         try: save_edge_switch(enabled)
         except (OSError, ValueError) as error:
-            message = '保存边缘切屏设置失败：' + str(error)
-            self.edge_switch.set(self.edge_switch_enabled)
+            message = '保存切屏模式失败：' + str(error)
+            self.sync_tk_switch_mode()
             self.status.set(message)
             if getattr(self, 'bridge_mode', False):
                 self.emit_bridge({'type': 'edge_switch', 'enabled': self.edge_switch_enabled, 'error': message})
@@ -389,14 +402,18 @@ class App:
             self.edge_revision += 1
             self.edge_switch_enabled = enabled
             self.exit_probe = False; self.edge_failures = 0; self.last = None
-        self.edge_switch.set(enabled)
-        self.status.set('已启用边缘切屏' if enabled else '已关闭边缘切屏，可用快捷键切换')
+        if enabled and self.hotkey_capture:
+            self.hotkey_capture = False
+            if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'hotkey_capture_cancelled'})
+        self.sync_tk_switch_mode()
+        self.status.set('已启用边缘切屏，快捷键切屏已关闭' if enabled else '已启用快捷键切屏，边缘切屏已关闭')
         if getattr(self, 'bridge_mode', False):
             self.emit_bridge({'type': 'edge_switch', 'enabled': enabled})
         return True
     def set_hotkey_capture(self, enabled, token):
         if type(enabled) is not bool: raise ValueError('快捷键录入状态无效')
-        error = '请先将鼠标切回电脑再设置快捷键' if enabled and self.active else None
+        error = ('请先启用快捷键切屏' if enabled and self.edge_switch_enabled else
+                 '请先将鼠标切回电脑再设置快捷键' if enabled and self.active else None)
         self.hotkey_capture = enabled and not error
         self.last = None
         if getattr(self, 'bridge_mode', False):
@@ -485,7 +502,7 @@ class App:
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         if self.clone_bridge_enabled:
             threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
-        method = ('移动鼠标到电脑边缘或按 ' if self.edge_switch_enabled else '按 ') + format_hotkey(self.hotkeys['phone'])
+        method = '移动鼠标到电脑边缘' if self.edge_switch_enabled else '按 ' + format_hotkey(self.hotkeys['phone'])
         self.status.set('已连接，' + method + ' 进入手机')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
     def start_video_frames(self, adb, serial, generation):
@@ -987,9 +1004,10 @@ class App:
         self.last_raw_move_at = None
         self.active = True
         self.send({'type': 'enter', 'x': self.x, 'y': self.y, 'entry': self.entry_id})
-        self.status.set('正在控制手机 · ' + format_hotkey(self.hotkeys['pc']) + ' 返回电脑')
-    def switch_screen(self, target, generation):
-        if generation != self.generation or not self.running: return
+        method = '移向手机所选边缘' if self.edge_switch_enabled else format_hotkey(self.hotkeys['pc'])
+        self.status.set('正在控制手机 · ' + method + ' 返回电脑')
+    def switch_screen(self, target, generation, revision):
+        if generation != self.generation or revision != self.edge_revision or not self.running or self.edge_switch_enabled or self.hotkey_capture: return
         if target == 'phone' and not self.active:
             if time.monotonic() < self.input_cooldown_until:
                 self.status.set('输入通道正在恢复，请稍后再试'); return
@@ -1136,11 +1154,11 @@ class App:
         physical_ctrl = any(k in self.keys for k in (0x11, 0xa2, 0xa3))
         physical_alt = any(k in self.keys for k in (0x12, 0xa4, 0xa5))
         shortcut_key = normalize_hotkey_key(d.vk, d.scan, bool(d.flags & 1))
-        target = next((name for name, shortcut in self.hotkeys.items() if match_hotkey(shortcut, shortcut_key, self.keys)), None) if down and not was_down and not self.hotkey_capture else None
+        target = next((name for name, shortcut in self.hotkeys.items() if match_hotkey(shortcut, shortcut_key, self.keys)), None) if down and not was_down and not self.hotkey_capture and not self.edge_switch_enabled else None
         if target:
             self.key_owners[d.vk] = 'shortcut'
-            generation = self.generation
-            self.post_ui(lambda: self.switch_screen(target, generation))
+            generation, revision = self.generation, self.edge_revision
+            self.post_ui(lambda: self.switch_screen(target, generation, revision))
             return 1
         # A release follows the device that received the press, even if the
         # pointer crossed screens while the key was held.

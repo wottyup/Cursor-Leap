@@ -19,7 +19,8 @@ class HotkeyTest(unittest.TestCase):
         self.app = a = App.__new__(App)
         a.keys = set(); a.key_owners = {}
         a.hotkeys = {'phone': {'key': F11, 'modifiers': 3}, 'pc': {'key': F12, 'modifiers': 3}}
-        a.hotkey_capture = False; a.edge_switch_enabled = True; a.edge_revision = 0
+        a.hotkey_capture = False; a.edge_switch_enabled = False; a.edge_revision = 0
+        a.edge_switch = Mock(); a.switch_mode = Mock(); a.edge_options = []; a.hotkey_controls = []
         a.active = False; a.running = True; a.generation = 9; a.closing = False
         a.raw_ready = True; a.key_hook = 101; a.mouse_hook = None; a.phone_mouse_buttons = set()
         a.mouse_cb = object(); a.key_cb = object(); a.module = 1
@@ -206,6 +207,77 @@ class HotkeyTest(unittest.TestCase):
         self.chord(F12); self.flush()
         self.assertFalse(a.active)
         self.release_chord(F12)
+
+    def test_edge_mode_passes_switch_shortcuts_and_keeps_emergency_return(self):
+        a = self.app
+        with patch('windows.save_edge_switch'):
+            self.assertTrue(a.apply_edge_switch(True))
+        self.assertEqual(self.chord(F11), PASSED)
+        self.assertEqual(self.release_chord(F11), [PASSED, PASSED, PASSED])
+        self.flush(); self.assertFalse(a.active)
+        a.enter(20, 30); self.sent.clear()
+        self.chord(F12)
+        self.assertTrue(a.active)
+        self.assertEqual(self.sent[-1], {'type': 'key', 'vk': F12, 'down': True})
+        self.release_chord(F12)
+        self.chord(ESC)
+        self.assertFalse(a.active)
+
+    def test_edge_mode_forwards_configured_keypad_to_phone(self):
+        a = self.app
+        a.hotkeys = {'phone': {'key': 0x61, 'modifiers': 0}, 'pc': {'key': 0x62, 'modifiers': 0}}
+        with patch('windows.save_edge_switch'):
+            a.apply_edge_switch(True)
+        a.enter(20, 30); self.sent.clear()
+        self.assertEqual(self.key(0x62, scan=0x50), 1)
+        self.assertTrue(a.active)
+        self.assertEqual(self.sent, [{'type': 'key', 'vk': 0x62, 'down': True}])
+
+    def test_edge_mode_enters_and_returns_through_selected_edges(self):
+        a = self.app
+        with patch('windows.save_edge_switch'):
+            a.apply_edge_switch(True)
+        a.width = a.height = 100; a.pc_edge = 'right'; a.phone_edge = 'left'
+        a.speed_value = 1; a.last = None; a.closing = True
+        points = iter(((98, 20), (99, 20)))
+        def get_pos(pointer):
+            from ctypes import wintypes
+            point = ctypes.cast(pointer, ctypes.POINTER(wintypes.POINT)).contents
+            point.x, point.y = next(points)
+            return 1
+        self.mocks[4].side_effect = get_pos
+        a.poll_edge(); self.assertFalse(a.active)
+        a.poll_edge(); self.assertTrue(a.active)
+        a.x = a.raw_x = 0
+        a.raw_move(-20, 0)
+        self.assertEqual(self.sent[-1]['type'], 'edge_probe')
+        a.finish_edge_probe(a.generation, a.entry_id, a.edge_revision, (0, a.y))
+        self.assertFalse(a.active)
+
+    def test_pending_shortcut_is_invalidated_by_mode_changes(self):
+        a = self.app
+        self.chord(F11)
+        self.assertEqual(len(self.pending), 1)
+        with patch('windows.save_edge_switch'):
+            a.apply_edge_switch(True)
+            a.apply_edge_switch(False)
+        self.flush()
+        self.assertFalse(a.active)
+        self.release_chord(F11)
+
+    def test_edge_mode_cancels_and_rejects_shortcut_recording(self):
+        a = self.app
+        a.bridge_mode = True; a.emit_bridge = Mock()
+        a.set_hotkey_capture(True, 7)
+        self.assertTrue(a.hotkey_capture)
+        with patch('windows.save_edge_switch'):
+            a.apply_edge_switch(True)
+        self.assertFalse(a.hotkey_capture)
+        self.assertTrue(any(call.args[0]['type'] == 'hotkey_capture_cancelled' for call in a.emit_bridge.call_args_list))
+        a.set_hotkey_capture(True, 8)
+        event = a.emit_bridge.call_args.args[0]
+        self.assertFalse(event['enabled'])
+        self.assertIn('启用快捷键', event['error'])
 
     def test_single_function_key_and_extra_modifiers(self):
         a = self.app

@@ -18,7 +18,7 @@ class NumpadTest(unittest.TestCase):
             self.assertEqual(reports[-1]['report'], [0]*8)
 
     def test_numpad_navigation_does_not_switch_images(self):
-        a=App.__new__(App);a.keys=set();a.key_owners={};a.hotkeys=default_hotkeys();a.hotkey_capture=False;a.active=True;a.paste_key_held=False
+        a=App.__new__(App);a.keys=set();a.key_owners={};a.hotkeys=default_hotkeys();a.hotkey_capture=False;a.edge_switch_enabled=False;a.active=True;a.paste_key_held=False
         a.image_navigation_keys=set();a.image_navigation_enabled=True
         sent=[];swipes=[];a.send=sent.append;a.request_image_navigation=swipes.append
         key=Key();key.vk=0x25;key.flags=0

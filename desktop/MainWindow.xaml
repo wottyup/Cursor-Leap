@@ -74,7 +74,7 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
                         <Image Source="Assets/phone-bridge-icon.png" Width="108" Height="74" Stretch="Uniform" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="28" FontWeight="Bold" Foreground="#121C2A"/>
-                            <TextBlock Text="Windows + Android · ADB 连接 · v0.4.1" FontSize="16" Foreground="#253246"/>
+                            <TextBlock Text="Windows + Android · ADB 连接 · v0.5.0" FontSize="16" Foreground="#253246"/>
                             <TextBlock Text="用电脑的键盘和鼠标操作你的安卓手机" Style="{StaticResource MutedText}"/></StackPanel>
                     </StackPanel>
                     <GroupBox Header="  连接设置">
@@ -126,7 +126,7 @@
                                 <TextBlock x:Name="SpeedValue" Width="42" Margin="8,0,0,0" VerticalAlignment="Center" Text="1.0×"/>
                             </StackPanel>
                             <CheckBox x:Name="ImageNavigation" Grid.Row="3" Grid.ColumnSpan="3" Content="左右方向键切图（控制手机时：← 上一张，→ 下一张）" IsChecked="True" Margin="0,8,0,3" Checked="NavigationChanged" Unchecked="NavigationChanged"/>
-                            <CheckBox x:Name="EdgeSwitch" Grid.Row="4" Grid.ColumnSpan="3" Content="启用鼠标边缘切屏（关闭后使用快捷键）" IsChecked="True" IsEnabled="False" Margin="0,8,0,3" Checked="EdgeSwitchChanged" Unchecked="EdgeSwitchChanged"/>
+                            <RadioButton x:Name="EdgeSwitch" Grid.Row="4" Grid.ColumnSpan="3" GroupName="SwitchMode" Content="启用鼠标边缘切屏" IsChecked="True" IsEnabled="False" Margin="0,8,0,3" Checked="SwitchModeChanged"/>
                         </Grid>
                     </GroupBox>
                     <CheckBox x:Name="CloneBridge" Content="启用分身文字中转（测试功能，可能导致断连；重新连接后生效）" IsChecked="False" Margin="16,0,0,12"/>
@@ -140,7 +140,9 @@
                         </StackPanel>
                     </GroupBox>
                     <GroupBox Header="  切屏快捷键">
-                        <Grid>
+                        <StackPanel>
+                        <RadioButton x:Name="HotkeySwitch" GroupName="SwitchMode" Content="启用快捷键切屏" IsEnabled="False" Margin="0,0,0,10" Checked="SwitchModeChanged"/>
+                        <Grid x:Name="HotkeySettings">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="130"/><ColumnDefinition Width="270"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                             <TextBlock Text="进入手机" Style="{StaticResource LabelText}"/>
@@ -151,6 +153,7 @@
                             <TextBlock x:Name="HotkeyFeedback" Grid.Row="3" Grid.ColumnSpan="3" Text="正在读取快捷键…" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
                             <TextBlock Grid.Row="4" Grid.ColumnSpan="3" Margin="0,4,0,0" Text="点击快捷键后按下组合，或单独按小键盘。连接期间所选按键会被占用。" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
                         </Grid>
+                        </StackPanel>
                     </GroupBox>
                     <GroupBox Header="  快捷键提示"><TextBlock TextWrapping="Wrap" Foreground="#536378" FontSize="13" LineHeight="23"
                         Text="Enter 确定/发送    |    Esc / 右键 返回    |    F1 主页    |    F2 最近任务    |    F3 通知栏    |    F4 电源键&#10;F5/F6 音量减/加    |    F7/F8 亮度减/加    |    F9 手机框选截图&#10;Shift + 左键拖动：模拟手指滑动    |    Ctrl + Alt + Esc 紧急返回电脑"/></GroupBox>

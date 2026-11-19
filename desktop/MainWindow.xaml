@@ -74,7 +74,7 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
                         <Image Source="Assets/phone-bridge-icon.png" Width="108" Height="74" Stretch="Uniform" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="28" FontWeight="Bold" Foreground="#121C2A"/>
-                            <TextBlock Text="Windows + Android · ADB 连接 · v0.5.0" FontSize="16" Foreground="#253246"/>
+                            <TextBlock Text="Windows + Android · ADB 连接 · v0.5.1" FontSize="16" Foreground="#253246"/>
                             <TextBlock Text="用电脑的键盘和鼠标操作你的安卓手机" Style="{StaticResource MutedText}"/></StackPanel>
                     </StackPanel>
                     <GroupBox Header="  连接设置">
@@ -96,7 +96,7 @@
                     </GroupBox>
                     <GroupBox Header="  输入控制">
                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="132"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                             <TextBlock x:Name="PcEdgeLabel" Text="电脑进入手机的边缘" Style="{StaticResource LabelText}"/>
                             <ComboBox x:Name="PcEdge" Grid.Column="1" Style="{StaticResource EdgeComboBox}" SelectionChanged="EdgeChanged" Margin="0,0,0,8"><ComboBoxItem Content="左" Tag="left"/><ComboBoxItem Content="右" Tag="right"/><ComboBoxItem Content="上" Tag="top"/><ComboBoxItem Content="下" Tag="bottom"/></ComboBox>
                             <TextBlock x:Name="PhoneEdgeLabel" Grid.Row="1" Text="手机返回电脑的边缘" Style="{StaticResource LabelText}"/>
@@ -126,13 +126,14 @@
                                 <TextBlock x:Name="SpeedValue" Width="42" Margin="8,0,0,0" VerticalAlignment="Center" Text="1.0×"/>
                             </StackPanel>
                             <CheckBox x:Name="ImageNavigation" Grid.Row="3" Grid.ColumnSpan="3" Content="左右方向键切图（控制手机时：← 上一张，→ 下一张）" IsChecked="True" Margin="0,8,0,3" Checked="NavigationChanged" Unchecked="NavigationChanged"/>
-                            <RadioButton x:Name="EdgeSwitch" Grid.Row="4" Grid.ColumnSpan="3" GroupName="SwitchMode" Content="启用鼠标边缘切屏" IsChecked="True" IsEnabled="False" Margin="0,8,0,3" Checked="SwitchModeChanged"/>
+                            <RadioButton x:Name="EdgeSwitch" Grid.Row="4" Grid.ColumnSpan="3" GroupName="SwitchMode" Content="启用鼠标边缘切屏" IsEnabled="False" Margin="0,8,0,3" Click="SwitchModeClicked"/>
+                            <TextBlock x:Name="SwitchModeStatus" Grid.Row="5" Grid.ColumnSpan="3" Text="正在读取切屏模式…" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
                         </Grid>
                     </GroupBox>
                     <CheckBox x:Name="CloneBridge" Content="启用分身文字中转（测试功能，可能导致断连；重新连接后生效）" IsChecked="False" Margin="16,0,0,12"/>
                     <GroupBox Header="  连接控制">
                         <StackPanel><StackPanel Orientation="Horizontal">
-                            <Button x:Name="ConnectButton" Content="▶  连接并启用" Style="{StaticResource PrimaryButton}" Width="178" Click="Connect"/>
+                            <Button x:Name="ConnectButton" Content="▶  连接并启用" IsEnabled="False" Style="{StaticResource PrimaryButton}" Width="178" Click="Connect"/>
                             <Button x:Name="DisconnectButton" Content="■  断开" Width="155" Margin="12,0,0,0" Click="Disconnect"/>
                             <Button Content="电脑文字 → 手机" HorizontalAlignment="Right" Margin="24,0,0,0" Click="CopyToPhone"/>
                         </StackPanel>
@@ -141,7 +142,7 @@
                     </GroupBox>
                     <GroupBox Header="  切屏快捷键">
                         <StackPanel>
-                        <RadioButton x:Name="HotkeySwitch" GroupName="SwitchMode" Content="启用快捷键切屏" IsEnabled="False" Margin="0,0,0,10" Checked="SwitchModeChanged"/>
+                        <RadioButton x:Name="HotkeySwitch" GroupName="SwitchMode" Content="启用快捷键切屏" IsEnabled="False" Margin="0,0,0,10" Click="SwitchModeClicked"/>
                         <Grid x:Name="HotkeySettings">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="130"/><ColumnDefinition Width="270"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>

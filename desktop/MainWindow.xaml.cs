@@ -22,7 +22,9 @@ public partial class MainWindow : Window
     private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
     private bool _engineReady;
     private bool _hotkeysLoaded;
-    private bool _updatingEdgeSwitch;
+    private bool? _edgeSwitchEnabled;
+    private bool? _pendingEdgeSwitch;
+    private bool _connected;
     private string? _captureTarget;
     private bool _captureReady;
     private bool _captureSaving;
@@ -42,6 +44,7 @@ public partial class MainWindow : Window
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private System.Drawing.Icon? _trayImage;
     private readonly DispatcherTimer _speedTimer;
+    private readonly DispatcherTimer _modeTimer;
     private ComboBox? _diagramChanged;
 
     public MainWindow()
@@ -51,7 +54,10 @@ public partial class MainWindow : Window
         PhoneEdge.SelectedIndex = 0;
         _speedTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _speedTimer.Tick += (_, _) => { _speedTimer.Stop(); Send(new { command = "speed", value = SpeedSlider.Value }); };
+        _modeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _modeTimer.Tick += (_, _) => ModeSyncTimedOut();
         UpdateDirectionDiagram();
+        RenderSwitchMode();
         DisconnectButton.IsEnabled = false;
         InitializeTray();
         SourceInitialized += (_, _) => HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(HotkeyWindowProc);
@@ -72,6 +78,7 @@ public partial class MainWindow : Window
             }
             _closing = true;
             _speedTimer.Stop();
+            _modeTimer.Stop();
             StopEngine();
         };
         Closed += (_, _) =>
@@ -116,6 +123,7 @@ public partial class MainWindow : Window
         var path = System.IO.Path.Combine(AppContext.BaseDirectory, "CursorLeapEngine", "CursorLeapEngine.exe");
         if (!System.IO.File.Exists(path))
         {
+            SetEngineUnavailable();
             StatusText.Text = "缺少控制服务 CursorLeapEngine.exe";
             HotkeyFeedback.Text = "控制服务未启动，无法设置快捷键。";
             PhoneHotkeyButton.Content = "控制服务不可用"; PcHotkeyButton.Content = "控制服务不可用";
@@ -151,14 +159,12 @@ public partial class MainWindow : Window
                 if (_closing) return;
                 Dispatcher.BeginInvoke(() =>
                 {
-                    _engineReady = false;
+                    SetEngineUnavailable();
                     _hotkeysLoaded = false;
                     _captureTarget = null; _captureReady = false; _captureSaving = false;
                     PhoneHotkeyButton.IsEnabled = false; PhoneHotkeyButton.Content = "控制服务未运行";
                     PcHotkeyButton.IsEnabled = false; PcHotkeyButton.Content = "控制服务未运行";
                     ResetHotkeysButton.IsEnabled = false;
-                    EdgeSwitch.IsEnabled = false;
-                    HotkeySwitch.IsEnabled = false; HotkeySettings.IsEnabled = false;
                     if (IsLoaded) StatusText.Text = "控制服务已退出，请重新打开程序";
                 });
             };
@@ -168,6 +174,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            SetEngineUnavailable();
             StatusText.Text = "启动控制服务失败：" + ex.Message;
             HotkeyFeedback.Text = "控制服务未启动，无法设置快捷键。";
             PhoneHotkeyButton.Content = "控制服务不可用"; PcHotkeyButton.Content = "控制服务不可用";
@@ -202,7 +209,9 @@ public partial class MainWindow : Window
         catch (System.ComponentModel.Win32Exception) { }
     }
 
-    private void Send(object message)
+    private void Send(object message) => TrySend(message);
+
+    private bool TrySend(object message)
     {
         lock (_writeLock)
         {
@@ -214,11 +223,13 @@ public partial class MainWindow : Window
                     var bytes = Encoding.UTF8.GetBytes(json + Environment.NewLine);
                     _engine.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
                     _engine.StandardInput.BaseStream.Flush();
+                    return true;
                 }
             }
             catch (InvalidOperationException) { StatusText.Text = "控制服务未运行"; }
             catch (System.IO.IOException) { StatusText.Text = "控制服务连接已中断"; }
         }
+        return false;
     }
 
     private void Receive(string line)
@@ -227,10 +238,21 @@ public partial class MainWindow : Window
         {
             var data = _json.DeserializeObject(line) as Dictionary<string, object>;
             if (data == null || !data.TryGetValue("type", out var kind)) return;
+            if (!_engineReady && kind?.ToString() != "ready") return;
             switch (kind?.ToString())
             {
                 case "ready":
+                    var expectedVersion = typeof(App).Assembly.GetName().Version?.ToString(3);
+                    if (!data.TryGetValue("version", out var engineVersion) || engineVersion?.ToString() != expectedVersion ||
+                        !data.TryGetValue("edge_switch", out var initialMode) || initialMode is not bool)
+                    {
+                        SetEngineUnavailable();
+                        StatusText.Text = "界面与控制服务版本不一致。请从系统托盘退出旧版，将新版完整解压到新文件夹后启动。";
+                        SwitchModeStatus.Text = "控制服务版本不一致，无法确认切屏模式。";
+                        break;
+                    }
                     _engineReady = true;
+                    SetEdgeSwitch((bool)initialMode);
                     StatusText.Text = "控制服务已就绪，正在查找设备…";
                     PushSettings();
                     Send(new { command = "get_state" });
@@ -247,9 +269,8 @@ public partial class MainWindow : Window
                     DeviceList.SelectedItem = devices.Contains(selected) ? selected : devices.FirstOrDefault();
                     break;
                 case "connection":
-                    var connected = Convert.ToBoolean(data["connected"]);
-                    ConnectButton.IsEnabled = !connected;
-                    DisconnectButton.IsEnabled = connected;
+                    _connected = Convert.ToBoolean(data["connected"]);
+                    UpdateConnectionControls();
                     break;
                 case "hotkeys":
                     ShowHotkeys(data);
@@ -287,11 +308,12 @@ public partial class MainWindow : Window
                     }
                     break;
                 case "state":
+                    // Confirm the mode before applying other settings, whose UI events may send messages.
+                    if (data.TryGetValue("edge_switch", out var edgeSwitch)) SetEdgeSwitch(Convert.ToBoolean(edgeSwitch));
                     if (data.TryGetValue("pc_edge", out var pcEdge)) SelectEdge(PcEdge, pcEdge?.ToString());
                     if (data.TryGetValue("phone_edge", out var phoneEdge)) SelectEdge(PhoneEdge, phoneEdge?.ToString());
                     if (data.TryGetValue("speed", out var speed)) SpeedSlider.Value = Convert.ToDouble(speed);
                     if (data.TryGetValue("image_navigation", out var navigation)) ImageNavigation.IsChecked = Convert.ToBoolean(navigation);
-                    if (data.TryGetValue("edge_switch", out var edgeSwitch)) SetEdgeSwitch(Convert.ToBoolean(edgeSwitch));
                     break;
             }
         }
@@ -535,13 +557,46 @@ public partial class MainWindow : Window
     }
     private void SetEdgeSwitch(bool enabled)
     {
-        _updatingEdgeSwitch = true;
-        EdgeSwitch.IsChecked = enabled;
-        HotkeySwitch.IsChecked = !enabled;
-        _updatingEdgeSwitch = false;
-        EdgeSwitch.IsEnabled = true; HotkeySwitch.IsEnabled = true;
-        SetEdgeControlsEnabled(enabled);
-        SetHotkeyControlsEnabled(!enabled);
+        _modeTimer.Stop();
+        _edgeSwitchEnabled = enabled;
+        _pendingEdgeSwitch = null;
+        RenderSwitchMode();
+    }
+    private void RenderSwitchMode()
+    {
+        // Only a backend reply may change the confirmed selection.
+        EdgeSwitch.IsChecked = _edgeSwitchEnabled == true;
+        HotkeySwitch.IsChecked = _edgeSwitchEnabled == false;
+        var available = _engineReady && !_pendingEdgeSwitch.HasValue;
+        EdgeSwitch.IsEnabled = available; HotkeySwitch.IsEnabled = available;
+        SetEdgeControlsEnabled(available && _edgeSwitchEnabled == true);
+        SetHotkeyControlsEnabled(available && _edgeSwitchEnabled == false);
+        SwitchModeStatus.Text = !_engineReady ? "控制服务尚未就绪，未确认切屏模式。" :
+            _pendingEdgeSwitch.HasValue ? "正在切换到" + (_pendingEdgeSwitch.Value ? "边缘" : "快捷键") + "模式…" :
+            !_edgeSwitchEnabled.HasValue ? "未确认切屏模式，请选择一种模式。" :
+            _edgeSwitchEnabled.Value ? "当前：边缘模式（快捷键切屏已关闭）" : "当前：快捷键模式（两端边缘切屏已关闭）";
+        UpdateConnectionControls();
+    }
+    private void UpdateConnectionControls()
+    {
+        ConnectButton.IsEnabled = _engineReady && _edgeSwitchEnabled.HasValue && !_pendingEdgeSwitch.HasValue && !_connected;
+        DisconnectButton.IsEnabled = _engineReady && _connected;
+    }
+    private void SetEngineUnavailable()
+    {
+        _engineReady = false;
+        _edgeSwitchEnabled = null; _pendingEdgeSwitch = null;
+        _modeTimer.Stop();
+        RenderSwitchMode();
+    }
+    private void ModeSyncTimedOut()
+    {
+        _modeTimer.Stop();
+        _edgeSwitchEnabled = null; _pendingEdgeSwitch = null;
+        RenderSwitchMode();
+        SwitchModeStatus.Text = "切屏模式未确认，请重新选择。若仍无响应，请从托盘退出后重启。";
+        // Query the actual mode without keeping the selectors locked.
+        if (_engineReady) Send(new { command = "get_state" });
     }
     private void SetEdgeControlsEnabled(bool enabled)
     {
@@ -565,18 +620,16 @@ public partial class MainWindow : Window
         HotkeySettings.IsEnabled = enabled;
         HotkeySettings.Opacity = enabled ? 1 : 0.55;
     }
-    private void SwitchModeChanged(object sender, RoutedEventArgs e)
+    private void SwitchModeClicked(object sender, RoutedEventArgs e)
     {
-        if (EdgeSwitch is null || HotkeySwitch is null || !_engineReady || _updatingEdgeSwitch || sender is not RadioButton selected || selected.IsChecked != true) return;
-        bool enabled = ReferenceEquals(selected, EdgeSwitch);
+        if (!_engineReady || _pendingEdgeSwitch.HasValue) { RenderSwitchMode(); return; }
+        bool enabled = ReferenceEquals(sender, EdgeSwitch);
         if (_captureTarget != null) { EndHotkeyCapture(); HotkeyFeedback.Text = "已切换模式，快捷键录入已取消。"; }
-        _updatingEdgeSwitch = true;
-        EdgeSwitch.IsChecked = enabled; HotkeySwitch.IsChecked = !enabled;
-        _updatingEdgeSwitch = false;
-        SetEdgeControlsEnabled(enabled);
-        SetHotkeyControlsEnabled(!enabled);
-        EdgeSwitch.IsEnabled = false; HotkeySwitch.IsEnabled = false;
-        Send(new { command = "edge_switch", enabled });
+        // Click also reapplies the selected mode; Checked cannot do that.
+        _pendingEdgeSwitch = enabled;
+        RenderSwitchMode();
+        _modeTimer.Start();
+        if (!TrySend(new { command = "edge_switch", enabled })) ModeSyncTimedOut();
     }
     private void SpeedChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {

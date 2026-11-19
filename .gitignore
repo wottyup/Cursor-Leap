@@ -10,3 +10,5 @@ build/
 *.spec
 desktop/bin/
 desktop/obj/
+tests/desktop/bin/
+tests/desktop/obj/

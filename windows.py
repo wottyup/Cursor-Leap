@@ -14,6 +14,8 @@ from hotkeys import (KEYS, MODIFIERS, default_hotkeys, format_hotkey, load_edge_
 import tkinter as tk
 from tkinter import ttk, messagebox, colorchooser
 
+APP_VERSION = '0.5.1'
+
 u = c.windll.user32
 u.SetProcessDPIAware()
 HOOK = c.WINFUNCTYPE(c.c_ssize_t, c.c_int, w.WPARAM, w.LPARAM)
@@ -1289,7 +1291,7 @@ def run_bridge():
             app.post_ui(lambda message=message: command(message))
         app.post_ui(app.close)
     threading.Thread(target=read_commands, daemon=True).start()
-    emit({'type': 'ready'})
+    emit({'type': 'ready', 'version': APP_VERSION, 'edge_switch': app.edge_switch_enabled})
     root.mainloop()
 
 if __name__ == '__main__':

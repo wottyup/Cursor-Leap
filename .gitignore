@@ -1,14 +1,64 @@
+# Python caches, local environments and generated PyInstaller specifications
 __pycache__/
-*.pyc
-android/.gradle/
-android/local.properties
-android/app/build/
-android/build/
-*.apk
-dist/
-build/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 *.spec
-desktop/bin/
-desktop/obj/
-tests/desktop/bin/
-tests/desktop/obj/
+
+# Build output and release packages
+build/
+dist/
+bin/
+obj/
+*.apk
+*.aab
+*.apks
+# Required by clipboard_bridge.py and build-compact.ps1; keep this dependency.
+!/scrcpy-server-5.0.1.apk
+
+# Android/Gradle machine-local state and signing credentials
+.gradle/
+.kotlin/
+.cxx/
+.externalNativeBuild/
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+signing.properties
+
+# IDE and operating-system state
+.idea/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local configuration and temporary diagnostics (keep example configurations)
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+
+# Unused copies of assets/ icons. The desktop build links resources/a71e4c9b/.
+/desktop/Assets/phone-bridge-icon.png
+/desktop/Assets/phone-bridge.ico

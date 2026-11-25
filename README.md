@@ -54,6 +54,6 @@ v0.6.0 已移除找鼠标提示、App 首页的两个文字中转按钮及旧无
 
 ## 仓库文件
 
-源码、测试、许可证、设计素材，以及打包需要的 `scrcpy-server-5.0.1.apk` 保留在 Git 中。这个 APK 是电脑后台使用的第三方服务依赖，不是本项目生成的手机安装包。
+源码、测试、许可证、Logo 矢量稿，以及打包需要的 `scrcpy-server-5.0.1.apk` 保留在 Git 中。这个 APK 是电脑后台使用的第三方服务依赖，不是本项目生成的手机安装包。
 
-构建输出、发行包、Python/Gradle 缓存、虚拟环境、IDE 本地状态、环境配置、日志和签名私钥由 `.gitignore` 排除。环境配置示例可以提交。`desktop/Assets/` 中两个旧图标副本不再跟踪；桌面项目实际引用 `resources/a71e4c9b/` 中的图标，原始设计素材仍保留。
+构建输出、发行包、Python/Gradle 缓存、虚拟环境、IDE 本地状态、环境配置、日志和签名私钥由 `.gitignore` 排除。环境配置示例可以提交。`image_20261027_213414-imagetracerjs-v0.7.1-compact-contour-on.svg` 是保留的 Logo 矢量稿；`assets/` 中未使用的旧 PNG/ICO 副本已删除。桌面与 Android 构建仍使用各自所需的图标导出文件。

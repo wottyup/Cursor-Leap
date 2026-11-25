@@ -43,7 +43,7 @@ internal static class DesktopModeTests
             Selection(window, null);
             Expect(!Get<Button>(window, "ConnectButton").IsEnabled, "Cannot connect before mode is confirmed");
 
-            Receive(window, new { type = "ready", version = "0.5.1", edge_switch = false });
+            Receive(window, new { type = "ready", version = typeof(App).Assembly.GetName().Version!.ToString(3), edge_switch = false });
             Selection(window, false);
             Expect(Get<RadioButton>(window, "EdgeSwitch").IsEnabled, "Edge selector enabled after startup");
             Receive(window, new

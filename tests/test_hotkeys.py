@@ -416,8 +416,8 @@ class HotkeyTest(unittest.TestCase):
     def test_disconnect_during_drag_cleans_up_all_hooks(self):
         a = self.app
         a.image_navigation_pending = None; a.capture_lock = threading.Lock(); a.capture_token = None
-        a.video_frames = None; a.clipboard_bridge = None; a.clone_port = None
-        a.serial = None; a.port = None; a.sock = None; a.hid = None; a.overlay = None
+        a.video_frames = None; a.clipboard_bridge = None
+        a.serial = None; a.hid = None
         a.stop_actions = Mock(); a.actions = Mock(); a.out = Mock()
         a.enter(20, 30); self.mouse(0x201)
         a.disconnect()
@@ -440,7 +440,6 @@ class HotkeyTest(unittest.TestCase):
         pending.put({'type': 'touch_down', 'x': 100, 'y': 200})
         pending.put({'type': 'hide', 'x': 100, 'y': 200})
         pending.put(None)
-        a.overlay = None
         a.sender(hid, pending, a.generation)
         bridge.touch.assert_has_calls([call(0, 100, 200, 1080, 2400), call(3, 100, 200, 1080, 2400)])
         hid.button.assert_called_with(0)
@@ -467,7 +466,7 @@ class HotkeyTest(unittest.TestCase):
         a.disconnect = Mock(); a.start_clipboard_bridge = Mock()
         hid = Mock()
         with patch('windows.threading.Thread'):
-            a.connected(a.generation, 'phone', 1080, 2400, hid, None, None, None)
+            a.connected(a.generation, 'phone', 1080, 2400, hid, None)
         a.disconnect.assert_called_once_with(keep_hid=False)
         a.start_clipboard_bridge.assert_not_called()
         a.status.set.assert_called_with('键盘监听失败，请重新连接')

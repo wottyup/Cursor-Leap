@@ -12,9 +12,9 @@ from video_frames import VideoFrames
 from hotkeys import (KEYS, MODIFIERS, default_hotkeys, format_hotkey, load_edge_switch, load_hotkeys,
                      match_hotkey, normalize_hotkey_key, save_edge_switch, save_hotkeys)
 import tkinter as tk
-from tkinter import ttk, messagebox, colorchooser
+from tkinter import ttk, messagebox
 
-APP_VERSION = '0.5.1'
+APP_VERSION = '0.6.0'
 
 u = c.windll.user32
 u.SetProcessDPIAware()
@@ -69,22 +69,15 @@ u.GetRawInputData.restype = w.UINT
 class App:
     sides = {'左': 'left', '右': 'right', '上': 'top', '下': 'bottom'}
     def __init__(self, root):
-        self.root = root; self.running = False; self.active = False; self.sock = None
-        self.serial = None; self.port = None; self.keys = set(); self.key_owners = {}; self.last = None
+        self.root = root; self.running = False; self.active = False
+        self.serial = None; self.keys = set(); self.key_owners = {}; self.last = None
         self.hotkeys = load_hotkeys()
         self.hotkey_capture = False
         self.edge_switch_enabled = load_edge_switch(); self.edge_revision = 0
-        self.hid = None; self.connecting = False; self.generation = 0; self.overlay = None; self.shortcut_keys = set()
+        self.hid = None; self.connecting = False; self.generation = 0; self.shortcut_keys = set()
         self.hid_session = HidSession()
         self.sender_thread = None
         self.clipboard_bridge = None
-        self.clone_port = None
-        self.clone_last_text = ''
-        self.clone_adb = None
-        self.clone_user = None
-        self.clone_bridge_enabled = False
-        self.clone_socket = None
-        self.clone_socket_lock = threading.Lock()
         self.video_frames = None
         self.capture_lock = threading.Lock()
         self.capture_token = None
@@ -117,7 +110,6 @@ class App:
         self.wifi_address = tk.StringVar(); self.pair_address = tk.StringVar(); self.pair_code = tk.StringVar()
         self.pc = tk.StringVar(value='右'); self.phone = tk.StringVar(value='左')
         self.speed = tk.DoubleVar(value=1.0)
-        self.cursor_size = tk.IntVar(value=36); self.cursor_color = '#FFFFFF'
         root.title('键鼠跨屏 · wotty-Cursor-Leap'); root.geometry('680x860')
         icon_path = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(__file__)), 'phone-bridge.ico')
         if os.path.isfile(icon_path): root.iconbitmap(icon_path)
@@ -307,16 +299,9 @@ class App:
         if returncode == 0 and 'Successfully paired' in output:
             self.status.set('配对成功，请输入无线调试主页面的连接地址')
         else: self.status.set('配对失败：' + output)
-    def choose_color(self):
-        _, color = colorchooser.askcolor(color=self.cursor_color, parent=self.root, title='选择手机指针颜色')
-        if color:
-            self.cursor_color = color
-            self.color_preview.configure(background=color)
-            self.send_style()
-    def send_style(self):
-        self.send({'type': 'style', 'size': self.cursor_size.get(), 'color': self.cursor_color})
     def copy_to_phone(self):
-        if not self.clone_port and (not self.clipboard_bridge or self.clipboard_bridge.closed):
+        bridge = self.clipboard_bridge
+        if not bridge or bridge.closed:
             self.status.set('手机剪贴板通道未连接'); return
         try: value = self.root.clipboard_get() if not getattr(self, 'bridge_mode', False) else self.read_windows_clipboard()
         except tk.TclError: value = ''
@@ -325,12 +310,8 @@ class App:
         generation = self.generation
         def work():
             try:
-                if self.clone_port:
-                    self.clone_request({'type': 'clipboard_set', 'value': value})
-                    message = '文字已送到分身 App，请在 App 中点击放入手机剪贴板'
-                else:
-                    self.clipboard_bridge.set_clipboard(value)
-                    message = '文字已送到手机剪贴板'
+                bridge.set_clipboard(value)
+                message = '文字已送到手机剪贴板'
             except (OSError, ValueError, TimeoutError) as error:
                 message = '发送文字失败：' + str(error)
             self.post_ui(lambda: self.status.set(message) if generation == self.generation else None)
@@ -340,31 +321,6 @@ class App:
         win32clipboard.OpenClipboard()
         try: return win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT)
         finally: win32clipboard.CloseClipboard()
-    def clone_request(self, command):
-        if not self.clone_port: raise OSError('分身文字通道未连接')
-        with self.clone_socket_lock:
-            try:
-                if self.clone_socket is None:
-                    self.clone_socket = socket.create_connection(('127.0.0.1', self.clone_port), timeout=1)
-                    self.clone_socket.settimeout(1)
-                self.clone_socket.sendall((json.dumps(command, ensure_ascii=False) + NL).encode('utf-8'))
-                line = bytearray()
-                while not line.endswith(bytes([10])):
-                    chunk = self.clone_socket.recv(4096)
-                    if not chunk or len(line) + len(chunk) > 1000000: raise ConnectionError('分身文字响应无效')
-                    line.extend(chunk)
-                response = json.loads(line.decode('utf-8'))
-                if response.get('type') == 'error': raise RuntimeError(response.get('message', '分身文字操作失败'))
-                return response if command['type'] == 'clipboard_peek' else response.get('value', '')
-            except Exception:
-                if self.clone_socket:
-                    self.clone_socket.close()
-                    self.clone_socket = None
-                raise
-    def copy_from_phone(self):
-        if not self.overlay:
-            self.status.set('剪贴板同步需要手机端悬浮服务，请在手机 App 中开启悬浮指针'); return
-        self.send({'type': 'clipboard_get'})
     def refresh(self):
         self.status.set('正在查找设备…')
         def work():
@@ -460,7 +416,7 @@ class App:
         self.status.set('正在连接手机…')
         threading.Thread(target=self.connect_worker, args=(serial, generation), daemon=True).start()
     def connect_worker(self, serial, generation):
-        hid = None; overlay = None; port = None
+        hid = None
         try:
             import re
             result = self.adb('-s', serial, 'shell', 'wm', 'size')
@@ -474,22 +430,16 @@ class App:
             hid = self.hid_session.acquire(bundled if os.path.isfile(bundled) else 'adb', serial)
             if generation != self.generation or self.closing:
                 hid.close(); return
-            self.post_ui(lambda: self.connected(generation, serial, width, height, hid, overlay, port, brightness))
+            self.post_ui(lambda: self.connected(generation, serial, width, height, hid, brightness))
         except Exception as e:
             if hid: hid.close()
-            if overlay: overlay.close()
-            if port:
-                try: self.adb('-s', serial, 'forward', '--remove', 'tcp:' + str(port))
-                except Exception: pass
             error = str(e)
             self.post_ui(lambda: self.connection_failed(generation, error))
-    def connected(self, generation, serial, width, height, hid, overlay, port, brightness):
+    def connected(self, generation, serial, width, height, hid, brightness):
         if generation != self.generation:
-            if overlay: overlay.close()
             threading.Thread(target=hid.close, daemon=True).start(); return
         self.connecting = False; self.serial = serial; self.pw, self.ph = width, height; self.hid = hid
         self.phone_position = None
-        self.overlay = overlay; self.port = port
         self.brightness_value = brightness
         self.running = True; self.out = CommandQueue()
         self.actions = queue.Queue()
@@ -502,8 +452,6 @@ class App:
             self.status.set('键盘监听失败，请重新连接')
             return
         threading.Thread(target=self.start_clipboard_bridge, args=(hid.adb, serial, generation), daemon=True).start()
-        if self.clone_bridge_enabled:
-            threading.Thread(target=self.start_clone_bridge, args=(hid.adb, serial, generation), daemon=True).start()
         method = '移动鼠标到电脑边缘' if self.edge_switch_enabled else '按 ' + format_hotkey(self.hotkeys['phone'])
         self.status.set('已连接，' + method + ' 进入手机')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
@@ -534,74 +482,6 @@ class App:
             threading.Thread(target=bridge.close, daemon=True).start(); return
         self.clipboard_bridge = bridge
         self.status.set('键鼠通道已连接；主系统支持文字自动同步，系统分身不保证支持')
-    def start_clone_bridge(self, adb, serial, generation):
-        port = None
-        try:
-            result = subprocess.run([adb, '-s', serial, 'shell', 'am', 'get-current-user'], capture_output=True, text=True, timeout=5, creationflags=0x08000000)
-            user = int(result.stdout.strip()) if result.returncode == 0 else 0
-            if user == 0: return
-            started = subprocess.run([adb, '-s', serial, 'shell', 'am', 'start-foreground-service', '--user', str(user), '-n', 'com.phonebridge/.CursorService'], capture_output=True, text=True, timeout=7, creationflags=0x08000000)
-            if started.returncode or 'Error:' in started.stdout: raise RuntimeError('无法启动分身手机服务')
-            forwarded = subprocess.run([adb, '-s', serial, 'forward', 'tcp:0', 'tcp:27184'], capture_output=True, text=True, timeout=6, creationflags=0x08000000)
-            if forwarded.returncode: raise RuntimeError('无法转发分身文字端口')
-            port = int(forwarded.stdout.strip())
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                try:
-                    with socket.create_connection(('127.0.0.1', port), timeout=0.6): break
-                except OSError: time.sleep(0.15)
-            else: raise TimeoutError('分身手机服务未响应')
-            self.post_ui(lambda: self.clone_started(port, user, generation))
-        except Exception as error:
-            if port:
-                try: subprocess.run([adb, '-s', serial, 'forward', '--remove', 'tcp:' + str(port)], capture_output=True, timeout=3, creationflags=0x08000000)
-                except OSError: pass
-            message = str(error)
-            self.post_ui(lambda: self.status.set('分身文字通道不可用：' + message) if generation == self.generation else None)
-    def clone_started(self, port, user, generation):
-        if generation != self.generation or not self.running: return
-        self.clone_port = port
-        self.clone_socket = None
-        self.clone_last_text = ''
-        self.clone_adb = self.hid.adb if self.hid else 'adb'
-        self.clone_user = user
-        threading.Thread(target=self.poll_clone_clipboard, args=(generation,), daemon=True).start()
-    def restart_clone_service(self, generation):
-        if generation != self.generation or not self.running or not self.serial: return
-        try:
-            adb = self.clone_adb or 'adb'
-            subprocess.run([adb, '-s', self.serial, 'shell', 'am', 'start-foreground-service', '--user', str(self.clone_user), '-n', 'com.phonebridge/.CursorService'], capture_output=True, timeout=4, creationflags=0x08000000)
-        except (OSError, subprocess.TimeoutExpired): pass
-    def poll_clone_clipboard(self, generation):
-        retry_at = 0
-        failures = 0
-        while generation == self.generation and self.running and self.clone_port:
-            if self.active:
-                time.sleep(0.5)
-                continue
-            try:
-                response = self.clone_request({'type': 'clipboard_peek'})
-                value = response.get('value', '')
-                failures = 0
-                if value:
-                    # Do not remove the phone copy before Windows accepts it.
-                    delivered = threading.Event()
-                    succeeded = []
-                    def deliver(value=value, delivered=delivered, succeeded=succeeded):
-                        try:
-                            if generation == self.generation and self.running:
-                                self.set_pc_clipboard(value)
-                                succeeded.append(True)
-                        finally: delivered.set()
-                    self.post_ui(deliver)
-                    if delivered.wait(2) and succeeded and generation == self.generation:
-                        self.clone_request({'type': 'clipboard_ack', 'id': response.get('id', '')})
-            except (OSError, ValueError, ConnectionError):
-                failures += 1
-                if failures >= 3:
-                    self.post_ui(lambda: self.status.set('分身文字中转无响应，已停止重试；键鼠控制仍可使用') if generation == self.generation else None)
-                    return
-            time.sleep(0.7 if failures == 0 else min(5, failures))
     def connection_failed(self, generation, error):
         if generation != self.generation: return
         self.connecting = False; self.status.set('连接失败')
@@ -659,39 +539,15 @@ class App:
                     try:
                         value = self.read_windows_clipboard()
                         if not value: raise ValueError('电脑剪贴板没有文字')
-                        if self.clone_port:
-                            self.clone_request({'type': 'clipboard_set', 'value': value})
-                            self.post_ui(lambda: self.status.set('电脑文字已送到分身 App，请在 App 中点击放入手机剪贴板'))
-                        else:
-                            bridge = self.clipboard_bridge
-                            if not bridge or bridge.closed: raise OSError('手机剪贴板通道未连接')
-                            bridge.set_clipboard(value, wait=True, paste=True)
+                        bridge = self.clipboard_bridge
+                        if not bridge or bridge.closed: raise OSError('手机剪贴板通道未连接')
+                        bridge.set_clipboard(value, wait=True, paste=True)
                     except Exception as error:
                         message = str(error)
                         self.post_ui(lambda message=message: self.status.set('同步粘贴失败：' + message))
                 elif kind == 'confirm':
                     hid.keyboard(0x0d, True)
                     hid.keyboard(0x0d, False)
-                elif kind == 'focus' and self.overlay:
-                    try: self.overlay.sendall((json.dumps(item) + NL).encode())
-                    except OSError: self.overlay = None
-                elif kind in ('clipboard_set', 'clipboard_get') and self.overlay:
-                    try:
-                        self.overlay.sendall((json.dumps(item, ensure_ascii=False) + NL).encode('utf-8'))
-                        if kind == 'clipboard_get':
-                            self.overlay.settimeout(2)
-                            line = bytearray()
-                            while not line.endswith(bytes([10])):
-                                chunk = self.overlay.recv(4096)
-                                if not chunk or len(line) + len(chunk) > 1000000: raise ConnectionError('手机剪贴板响应无效')
-                                line.extend(chunk)
-                            value = json.loads(line.decode('utf-8')).get('value', '')
-                            self.post_ui(lambda: self.set_pc_clipboard(value))
-                    except Exception as error:
-                        message = str(error)
-                        self.post_ui(lambda: self.status.set('剪贴板同步失败：' + message))
-                    finally:
-                        if self.overlay: self.overlay.settimeout(None)
                 elif kind in ('android', 'notifications', 'brightness', 'crop'): self.actions.put_nowait(item)
                 elif kind == 'hide':
                     if touch_pressed:
@@ -699,9 +555,6 @@ class App:
                         touch_pressed = False
                     hid.button(0)
                     hid.modifiers = 0; hid.keys.clear(); hid.keyboard(0, False)
-                    if self.overlay:
-                        try: self.overlay.sendall((json.dumps({'type': 'hide'}) + NL).encode())
-                        except OSError: self.overlay = None
                 if kind in ('enter', 'move', 'down', 'up', 'key', 'scroll'):
                     self.sender_pending_since = None
                     self.sender_pending_kind = None
@@ -898,16 +751,6 @@ class App:
         if self.clipboard_bridge:
             bridge, self.clipboard_bridge = self.clipboard_bridge, None
             threading.Thread(target=bridge.close, daemon=True).start()
-        if self.clone_port and self.serial:
-            port, serial = self.clone_port, self.serial
-            self.clone_port = None
-            if self.clone_socket:
-                self.clone_socket.close()
-                self.clone_socket = None
-            adb = self.clone_adb or 'adb'
-            self.clone_adb = None
-            self.clone_user = None
-            threading.Thread(target=lambda: subprocess.run([adb, '-s', serial, 'forward', '--remove', 'tcp:' + str(port)], capture_output=True, timeout=3, creationflags=0x08000000), daemon=True).start()
         with self.volume_lock: self.volume_held.clear()
         self.leave()
         self.remove_hooks()
@@ -922,25 +765,11 @@ class App:
             self.action_process = None
             try: self.out.put_nowait(None)
             except queue.Full: pass
-        if self.sock:
-            try: self.sock.close()
-            except OSError: pass
-            self.sock = None
         if self.hid:
             hid, self.hid = self.hid, None
             sender, self.sender_thread = self.sender_thread, None
             threading.Thread(target=self.hid_session.park, args=(hid, sender, keep_hid and not self.closing), daemon=True).start()
-        if self.overlay:
-            overlay, self.overlay = self.overlay, None
-            try: overlay.close()
-            except OSError: pass
-        if self.serial and self.port:
-            serial, port = self.serial, self.port
-            def remove_forward():
-                try: self.adb('-s', serial, 'forward', '--remove', 'tcp:' + str(port))
-                except Exception: pass
-            threading.Thread(target=remove_forward, daemon=True).start()
-        self.serial = self.port = None; self.status.set('已断开')
+        self.serial = None; self.status.set('已断开')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': False})
         self.brightness_value = None
         self.shortcut_keys.clear()
@@ -1281,7 +1110,6 @@ def run_bridge():
             app.phone.set(next(label for label, value in app.sides.items() if value == message['value']))
         elif name == 'speed': app.speed.set(max(0.1, min(2.0, float(message.get('value', 1)))))
         elif name == 'image_navigation': app.image_navigation.set(bool(message.get('enabled', True))); app.change_image_navigation()
-        elif name == 'clone_bridge': app.clone_bridge_enabled = bool(message.get('enabled', False))
         elif name == 'copy_to_phone': app.copy_to_phone()
         elif name == 'close': app.close()
     def read_commands():

@@ -33,14 +33,23 @@ class TouchWheelTest(unittest.TestCase):
         self.cancel = threading.Event()
         self.wheel = TouchWheel(lambda *event: self.events.append(event), 400, 1000, 1000, 2000, self.cancel)
 
-    def test_wheel_down_moves_finger_up_without_tapping_or_flinging(self):
+    def finish(self, start=1, interval=.01):
+        for i in range(150):
+            self.wheel.tick(now=start + i * interval)
+            if self.wheel.closed: return
+        self.fail('Wheel did not settle')
+
+    def test_single_notch_moves_full_distance_then_normally_releases(self):
         self.wheel.feed(-120, now=1)
-        for t in (1, 1.02, 1.04, 1.06): self.wheel.tick(now=t)
+        self.wheel.tick(now=1)
+        self.assertEqual([e[0] for e in self.events], [0])
+        self.finish(start=1.01)
         self.assertEqual(self.events[0], (0, 400, 1000, 1000, 2000))
-        self.assertEqual(self.events[-1][2], 800)
-        self.wheel.tick(now=1.13)
-        self.assertEqual(self.events[-1][0], 3)
-        self.assertNotIn(1, [event[0] for event in self.events])
+        self.assertAlmostEqual(self.events[-1][2], 800)
+        self.assertEqual(self.events[-1][0], 1)
+        positions = [e[2] for e in self.events if e[0] in (0, 2)]
+        self.assertGreater(len(positions), 15)
+        self.assertTrue(all(0 <= a - b <= 36.01 for a, b in zip(positions, positions[1:])))
         self.assertTrue(self.wheel.closed)
 
     def test_continuous_wheel_reuses_contact_and_limits_send_rate(self):
@@ -48,15 +57,51 @@ class TouchWheelTest(unittest.TestCase):
             self.wheel.feed(30, now=1 + i / 1000)
             self.wheel.tick(now=1 + i / 1000)
         self.assertEqual(sum(e[0] == 0 for e in self.events), 1)
-        self.assertLessEqual(sum(e[0] == 2 for e in self.events), 6)
-        self.assertLessEqual(abs(self.wheel.pending), 1000)
-        self.wheel.tick(now=1.23)
+        self.assertLessEqual(sum(e[0] == 2 for e in self.events), 12)
+        self.assertLessEqual(abs(self.wheel.pending), 700)
+        self.finish(start=1.10)
         self.assertEqual(self.wheel.pending, 0)
-        self.assertEqual(self.events[-1][0], 3)
+        self.assertEqual(self.events[-1][0], 1)
+
+    def test_irregular_timer_intervals_preserve_distance_and_bound_jumps(self):
+        for interval in (.009, .016, .025):
+            with self.subTest(interval=interval):
+                self.setUp()
+                self.wheel.feed(-240, now=1)
+                self.finish(interval=interval)
+                self.assertAlmostEqual(self.events[-1][2], 600)
+                self.assertEqual(self.events[-1][0], 1)
+        self.setUp()
+        self.wheel.feed(-360, now=1)
+        self.wheel.tick(now=1)
+        self.wheel.tick(now=1.4)
+        self.assertLessEqual(1000 - self.events[-1][2], 2000 * 1.8 * .032 + 1e-9)
+        self.assertFalse(self.wheel.closed)
+
+    def test_wheel_at_normal_notch_intervals_keeps_one_contact(self):
+        for i in range(70):
+            now = 1 + i * .01
+            if i in (0, 13, 26): self.wheel.feed(-120, now=now)
+            self.wheel.tick(now=now)
+        self.assertEqual(sum(e[0] == 0 for e in self.events), 1)
+        self.assertEqual(self.events[-1][0], 1)
+        self.assertAlmostEqual(self.events[-1][2], 400)
+
+    def test_tiny_high_resolution_events_do_not_tap_or_long_press(self):
+        self.wheel.feed(1, now=1)
+        self.finish()
+        self.assertEqual(self.events, [])
+        self.setUp()
+        for i in range(100):
+            self.wheel.feed(1 if i % 2 else -1, now=1+i*.02)
+            self.wheel.tick(now=1+i*.02)
+        self.wheel.close()
+        self.assertEqual(self.events, [])
 
     def test_reverse_does_not_finish_old_scroll_first(self):
         self.wheel.feed(-1200, now=1)
         self.wheel.tick(now=1)
+        self.wheel.tick(now=1.01)
         previous = self.events[-1][2]
         self.wheel.feed(120, now=1.02)
         self.wheel.tick(now=1.02)
@@ -72,9 +117,9 @@ class TouchWheelTest(unittest.TestCase):
         self.wheel.tick(now=1)
         self.cancel.set()
         self.wheel.tick(now=1.001)
-        self.assertEqual([e[0] for e in self.events], [0, 2, 3])
+        self.assertEqual([e[0] for e in self.events], [0, 3])
         self.wheel.close()
-        self.assertEqual(len(self.events), 3)
+        self.assertEqual(len(self.events), 2)
 
     def test_long_scroll_restarts_inside_screen_without_stuck_finger(self):
         for i in range(100):
@@ -89,7 +134,8 @@ class TouchWheelTest(unittest.TestCase):
         touch = Mock(side_effect=[None, OSError('disconnected'), None])
         wheel = TouchWheel(touch, 500, 1000, 1000, 2000, self.cancel)
         wheel.feed(120, now=1)
-        with self.assertRaises(OSError): wheel.tick(now=1)
+        wheel.tick(now=1)
+        with self.assertRaises(OSError): wheel.tick(now=1.01)
         wheel.close()
         self.assertEqual(touch.call_args.args[0], 3)
 

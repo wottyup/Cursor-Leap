@@ -38,7 +38,7 @@ class ScrollRoutingTest(unittest.TestCase):
         self.app.request_scroll(-120)
         self.run_sender()
         self.hid.scroll.assert_not_called()
-        self.assertEqual([c.args[0] for c in self.app.clipboard_bridge.touch.call_args_list], [0, 2, 3])
+        self.assertEqual([c.args[0] for c in self.app.clipboard_bridge.touch.call_args_list], [0, 3])
 
     def test_native_small_deltas_survive_pointer_movement(self):
         self.app.request_scroll(60)
@@ -48,8 +48,8 @@ class ScrollRoutingTest(unittest.TestCase):
         self.hid.scroll.assert_called_once_with(1)
         self.hid.move_delta.assert_called_once_with(2, 3)
 
-    def test_movement_or_leaving_discards_queued_wheel(self):
-        for kind in ('move', 'hide'):
+    def test_clicking_or_leaving_discards_queued_wheel(self):
+        for kind in ('down', 'hide'):
             with self.subTest(kind=kind):
                 self.setUp()
                 self.app.scroll_compatibility = True
@@ -60,6 +60,48 @@ class ScrollRoutingTest(unittest.TestCase):
                 self.run_sender()
                 self.app.clipboard_bridge.touch.assert_not_called()
                 self.hid.scroll.assert_not_called()
+
+    def test_small_pointer_jitter_keeps_scroll_and_is_flushed_after_release(self):
+        a = self.app
+        a.scroll_compatibility = True
+        events = []
+        a.clipboard_bridge.touch.side_effect = lambda action, *_: events.append(action)
+        self.hid.move_delta.side_effect = lambda dx, dy: events.append(('move', dx, dy))
+        released = threading.Event()
+        def touch(action, *_):
+            events.append(action)
+            if action == 1: released.set()
+        a.clipboard_bridge.touch.side_effect = touch
+        a.request_scroll(-120)
+        token = a.scroll_token
+        for _ in range(3): a.send({'type': 'move', 'dx': 1, 'dy': -1})
+        a.edge_switch_enabled = False
+        a.send({'type': 'edge_probe', 'entry': 1, 'revision': 0})
+        self.assertFalse(token.is_set())
+        thread = threading.Thread(target=a.sender, args=(self.hid, a.out, 1))
+        thread.start()
+        try: self.assertTrue(released.wait(1))
+        finally:
+            a.out.put_nowait(None); thread.join(timeout=2)
+        self.assertFalse(thread.is_alive())
+        self.assertNotIn(3, events)
+        self.assertEqual(events.count(0), 1)
+        self.assertEqual(events[-2:], [1, ('move', 3, -3)])
+        a.lost.assert_not_called()
+
+    def test_deliberate_movement_cancels_wheel_and_discards_old_queued_input(self):
+        a = self.app
+        a.scroll_compatibility = True
+        a.request_scroll(-120)
+        token = a.scroll_token
+        a.send({'type': 'move', 'dx': 100, 'dy': 20})
+        a.request_scroll(-120)
+        self.run_sender()
+        self.assertTrue(token.is_set())
+        self.assertEqual([c.args[0] for c in a.clipboard_bridge.touch.call_args_list], [0, 3])
+        self.hid.move_delta.assert_called_once_with(100, 20)
+        a.request_scroll(-120)
+        self.assertIsNot(a.scroll_token, token)
 
     def test_active_wheel_releases_before_manual_touch_drag(self):
         a = self.app
@@ -78,7 +120,7 @@ class ScrollRoutingTest(unittest.TestCase):
         a = self.app
         a.scroll_compatibility = True
         released = threading.Event()
-        a.clipboard_bridge.touch.side_effect = lambda action, *_: released.set() if action == 3 else None
+        a.clipboard_bridge.touch.side_effect = lambda action, *_: released.set() if action == 1 else None
         a.request_scroll(120)
         thread = threading.Thread(target=a.sender, args=(self.hid, a.out, 1))
         thread.start()

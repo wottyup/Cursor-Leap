@@ -15,7 +15,7 @@ from hotkeys import (KEYS, MODIFIERS, default_hotkeys, format_hotkey, load_edge_
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-APP_VERSION = '0.6.1'
+APP_VERSION = '0.6.2'
 
 u = c.windll.user32
 u.SetProcessDPIAware()
@@ -387,7 +387,7 @@ class App:
         if not delta or not self.active or not self.running: return
         if self.scroll_compatibility and (self.capture_token is not None
                 or self.drag_start is not None or self.image_navigation_pending is not None): return
-        if self.scroll_token is None: self.scroll_token = threading.Event()
+        if self.scroll_token is None or self.scroll_token.is_set(): self.scroll_token = threading.Event()
         self.send({'type': 'scroll', 'x': self.x, 'y': self.y, 'delta': delta,
                    'token': self.scroll_token, 'compatibility': self.scroll_compatibility})
     def apply_edge_switch(self, enabled):
@@ -536,6 +536,12 @@ class App:
         wheel_token = None
         wheel_steps = WheelSteps()
         wheel_touch = None
+        wheel_dx = wheel_dy = 0.0
+        def flush_wheel_motion():
+            nonlocal wheel_dx, wheel_dy
+            if wheel_dx or wheel_dy:
+                hid.move_delta(wheel_dx, wheel_dy)
+                wheel_dx = wheel_dy = 0.0
         def tick_wheel():
             if wheel_touch is not None and not wheel_touch.closed:
                 self.sender_pending_since = time.monotonic()
@@ -544,6 +550,7 @@ class App:
                 self.sender_pending_since = None
                 self.sender_pending_kind = None
                 self.sender_progress_at = time.monotonic()
+                if wheel_touch.closed: flush_wheel_motion()
         try:
             while True:
                 try: item = out.get(timeout=TouchWheel.INTERVAL if wheel_touch is not None and not wheel_touch.closed else None)
@@ -561,13 +568,21 @@ class App:
                 if kind in ('enter', 'move', 'down', 'up', 'key', 'scroll'):
                     self.sender_pending_since = time.monotonic()
                     self.sender_pending_kind = kind
-                if kind != 'scroll' and wheel_touch is not None:
+                if kind not in ('scroll', 'move', 'edge_probe') and wheel_touch is not None:
                     wheel_touch.close()
+                    flush_wheel_motion()
                     wheel_touch = None
                 if kind == 'image_navigation':
                     self.run_image_navigation(item, generation, touch_pressed or bool(hid.buttons))
                 elif kind == 'move':
-                    if touch_pressed:
+                    if wheel_touch is not None and not wheel_touch.closed:
+                        # Do not interleave mouse hover with a finger gesture for wheel jitter.
+                        wheel_dx += item['dx']; wheel_dy += item['dy']
+                        if max(abs(wheel_dx), abs(wheel_dy)) >= max(8, min(self.pw, self.ph) * 0.012):
+                            wheel_token.set()
+                            wheel_touch.close()
+                            flush_wheel_motion()
+                    elif touch_pressed:
                         touch_x = max(0, min(self.pw - 1, touch_x + item['dx']))
                         touch_y = max(0, min(self.ph - 1, touch_y + item['dy']))
                         touch_bridge.touch(2, touch_x, touch_y, self.pw, self.ph)
@@ -599,6 +614,7 @@ class App:
                 elif kind == 'scroll':
                     if item['token'] is not wheel_token:
                         if wheel_touch is not None: wheel_touch.close()
+                        flush_wheel_motion()
                         wheel_token = item['token']; wheel_steps = WheelSteps(); wheel_touch = None
                     if item['compatibility']:
                         bridge = self.clipboard_bridge
@@ -644,7 +660,9 @@ class App:
             self.sender_pending_since = None
             self.sender_pending_kind = None
             if wheel_touch is not None:
-                try: wheel_touch.close()
+                try:
+                    wheel_touch.close()
+                    flush_wheel_motion()
                 except (OSError, ValueError): pass
             if touch_pressed:
                 try: touch_bridge.touch(3, touch_x, touch_y, self.pw, self.ph)
@@ -789,7 +807,7 @@ class App:
             self.status.set('电脑剪贴板写入失败：' + str(error))
     def send(self, item):
         kind = item.get('type')
-        if kind in ('enter', 'hide') or (getattr(self, 'scroll_compatibility', False) and kind not in ('scroll', 'edge_probe')):
+        if kind in ('enter', 'hide') or (getattr(self, 'scroll_compatibility', False) and kind not in ('scroll', 'move', 'edge_probe')):
             self.cancel_scroll()
         if self.running:
             if item.get('type') in ('down', 'touch_down', 'back', 'android', 'notifications', 'crop'):

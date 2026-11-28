@@ -111,6 +111,28 @@ class BridgeModeTest(unittest.TestCase):
             self.assertNotIn('error', retried)
             stop()
 
+    def test_scroll_mode_persists_and_failed_save_can_be_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            blocked = Path(directory) / 'settings'
+            blocked.write_text('blocked', encoding='utf-8')
+            receive, send, stop = self.start_engine(blocked)
+            self.assertIs(receive('ready')['scroll_compatibility'], False)
+            send('scroll_compatibility', enabled=True)
+            reply = receive('scroll_compatibility')
+            self.assertIs(reply['enabled'], False)
+            self.assertIn('error', reply)
+            blocked.unlink()
+            send('scroll_compatibility', enabled=True)
+            self.assertIs(receive('scroll_compatibility')['enabled'], True)
+            send('get_state')
+            self.assertIs(receive('state')['scroll_compatibility'], True)
+            stop()
+            receive, send, stop = self.start_engine(blocked)
+            self.assertIs(receive('ready')['scroll_compatibility'], True)
+            send('scroll_compatibility', enabled=False)
+            self.assertIs(receive('scroll_compatibility')['enabled'], False)
+            stop()
+
 
 if __name__ == '__main__':
     unittest.main()

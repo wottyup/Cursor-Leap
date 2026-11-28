@@ -74,7 +74,7 @@
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
                         <Image Source="Assets/phone-bridge-icon.png" Width="108" Height="74" Stretch="Uniform" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center"><TextBlock Text="键鼠跨屏" FontSize="28" FontWeight="Bold" Foreground="#121C2A"/>
-                            <TextBlock Text="Windows + Android · ADB 连接 · v0.6.0" FontSize="16" Foreground="#253246"/>
+                            <TextBlock Text="Windows + Android · ADB 连接 · v0.6.1" FontSize="16" Foreground="#253246"/>
                             <TextBlock Text="用电脑的键盘和鼠标操作你的安卓手机" Style="{StaticResource MutedText}"/></StackPanel>
                     </StackPanel>
                     <GroupBox Header="  连接设置">
@@ -129,6 +129,12 @@
                             <RadioButton x:Name="EdgeSwitch" Grid.Row="4" Grid.ColumnSpan="3" GroupName="SwitchMode" Content="启用鼠标边缘切屏" IsEnabled="False" Margin="0,8,0,3" Click="SwitchModeClicked"/>
                             <TextBlock x:Name="SwitchModeStatus" Grid.Row="5" Grid.ColumnSpan="3" Text="正在读取切屏模式…" Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
                         </Grid>
+                    </GroupBox>
+                    <GroupBox Header="  滚轮设置">
+                        <StackPanel>
+                            <CheckBox x:Name="ScrollCompatibility" Content="滚轮模拟手指滑动" IsEnabled="False" IsChecked="{x:Null}" Click="ScrollCompatibilityClicked"/>
+                            <TextBlock x:Name="ScrollStatus" Text="正在读取滚轮设置…" Style="{StaticResource MutedText}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
                     </GroupBox>
                     <GroupBox Header="  连接控制">
                         <StackPanel><StackPanel Orientation="Horizontal">

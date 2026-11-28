@@ -43,7 +43,7 @@ internal static class DesktopModeTests
             Selection(window, null);
             Expect(!Get<Button>(window, "ConnectButton").IsEnabled, "Cannot connect before mode is confirmed");
 
-            Receive(window, new { type = "ready", version = typeof(App).Assembly.GetName().Version!.ToString(3), edge_switch = false });
+            Receive(window, new { type = "ready", version = typeof(App).Assembly.GetName().Version!.ToString(3), edge_switch = false, scroll_compatibility = false });
             Selection(window, false);
             Expect(Get<RadioButton>(window, "EdgeSwitch").IsEnabled, "Edge selector enabled after startup");
             Receive(window, new
@@ -94,9 +94,26 @@ internal static class DesktopModeTests
             Receive(window, new { type = "state", edge_switch = false, speed = "invalid" });
             Selection(window, false);
 
+            var scroll = Get<CheckBox>(window, "ScrollCompatibility");
+            Expect(scroll.IsChecked == false && scroll.IsEnabled, "Scroll setting initialized from engine");
+            scroll.IsChecked = true;
+            scroll.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, scroll));
+            NextModeCommand(engine, true, "scroll_compatibility");
+            Expect(scroll.IsChecked == false && !scroll.IsEnabled, "Keep confirmed scroll mode while saving");
+            Receive(window, new { type = "scroll_compatibility", enabled = false, error = "save failed" });
+            Expect(scroll.IsChecked == false && scroll.IsEnabled, "Failed save permits scroll retry");
+            scroll.IsChecked = true;
+            scroll.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, scroll));
+            NextModeCommand(engine, true, "scroll_compatibility");
+            Invoke(window, "ScrollSyncTimedOut");
+            Expect(scroll.IsChecked == null && scroll.IsEnabled, "Scroll timeout unlocks selector with unknown state");
+            Receive(window, new { type = "state", scroll_compatibility = true });
+            Expect(scroll.IsChecked == true && scroll.IsEnabled, "State query restores scroll setting");
+
             Receive(window, new { type = "ready" });
             Selection(window, null);
             Expect(!Get<RadioButton>(window, "EdgeSwitch").IsEnabled, "Reject a mixed-version engine");
+            Expect(scroll.IsChecked == null && !scroll.IsEnabled, "Unavailable engine clears scroll setting");
             Receive(window, new { type = "state", edge_switch = true });
             Selection(window, null);
             Expect(Get<TextBlock>(window, "StatusText").Text.Contains("版本不一致"), "Keep the version mismatch explanation");
@@ -108,14 +125,14 @@ internal static class DesktopModeTests
         finally { Invoke(window, "ExitApplication"); app.Shutdown(); }
     }
 
-    private static void NextModeCommand(Process engine, bool enabled)
+    private static void NextModeCommand(Process engine, bool enabled, string name = "edge_switch")
     {
         for (int i = 0; i < 20; ++i)
         {
             var read = Task.Run(() => engine.StandardOutput.ReadLine());
             Expect(read.Wait(3000), "Mode command reaches engine");
             var command = Json.Deserialize<Dictionary<string, object>>(read.Result!);
-            if ((string)command["command"] != "edge_switch") continue;
+            if ((string)command["command"] != name) continue;
             Expect((bool)command["enabled"] == enabled, "Correct mode sent");
             return;
         }

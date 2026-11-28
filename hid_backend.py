@@ -54,6 +54,12 @@ class HidBackend:
     def button(self, buttons):
         self.buttons = buttons
         self.write({'id': 1, 'command': 'report', 'report': [buttons, 0, 0, 0]})
+    def scroll(self, steps):
+        # The descriptor declares a signed byte in the range -127..127.
+        while steps:
+            step = max(-127, min(127, steps))
+            self.write({'id': 1, 'command': 'report', 'report': [self.buttons, 0, 0, step & 255]})
+            steps -= step
     def cursor_position(self):
         try:
             result = subprocess.run([self.adb, '-s', self.serial, 'shell', 'dumpsys', 'input'], capture_output=True, text=True, timeout=1.5, creationflags=0x08000000)

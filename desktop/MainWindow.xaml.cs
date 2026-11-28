@@ -24,6 +24,8 @@ public partial class MainWindow : Window
     private bool _hotkeysLoaded;
     private bool? _edgeSwitchEnabled;
     private bool? _pendingEdgeSwitch;
+    private bool? _scrollCompatibility;
+    private bool _scrollPending;
     private bool _connected;
     private string? _captureTarget;
     private bool _captureReady;
@@ -45,6 +47,7 @@ public partial class MainWindow : Window
     private System.Drawing.Icon? _trayImage;
     private readonly DispatcherTimer _speedTimer;
     private readonly DispatcherTimer _modeTimer;
+    private readonly DispatcherTimer _scrollTimer;
     private ComboBox? _diagramChanged;
 
     public MainWindow()
@@ -56,6 +59,8 @@ public partial class MainWindow : Window
         _speedTimer.Tick += (_, _) => { _speedTimer.Stop(); Send(new { command = "speed", value = SpeedSlider.Value }); };
         _modeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         _modeTimer.Tick += (_, _) => ModeSyncTimedOut();
+        _scrollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _scrollTimer.Tick += (_, _) => ScrollSyncTimedOut();
         UpdateDirectionDiagram();
         RenderSwitchMode();
         DisconnectButton.IsEnabled = false;
@@ -79,6 +84,7 @@ public partial class MainWindow : Window
             _closing = true;
             _speedTimer.Stop();
             _modeTimer.Stop();
+            _scrollTimer.Stop();
             StopEngine();
         };
         Closed += (_, _) =>
@@ -244,7 +250,8 @@ public partial class MainWindow : Window
                 case "ready":
                     var expectedVersion = typeof(App).Assembly.GetName().Version?.ToString(3);
                     if (!data.TryGetValue("version", out var engineVersion) || engineVersion?.ToString() != expectedVersion ||
-                        !data.TryGetValue("edge_switch", out var initialMode) || initialMode is not bool)
+                        !data.TryGetValue("edge_switch", out var initialMode) || initialMode is not bool ||
+                        !data.TryGetValue("scroll_compatibility", out var initialScroll) || initialScroll is not bool)
                     {
                         SetEngineUnavailable();
                         StatusText.Text = "界面与控制服务版本不一致。请从系统托盘退出旧版，将新版完整解压到新文件夹后启动。";
@@ -253,6 +260,7 @@ public partial class MainWindow : Window
                     }
                     _engineReady = true;
                     SetEdgeSwitch((bool)initialMode);
+                    SetScrollCompatibility((bool)initialScroll);
                     StatusText.Text = "控制服务已就绪，正在查找设备…";
                     PushSettings();
                     Send(new { command = "get_state" });
@@ -290,6 +298,10 @@ public partial class MainWindow : Window
                     SetEdgeSwitch(Convert.ToBoolean(data["enabled"]));
                     if (data.TryGetValue("error", out var edgeError) && edgeError != null) StatusText.Text = edgeError.ToString();
                     break;
+                case "scroll_compatibility":
+                    SetScrollCompatibility(Convert.ToBoolean(data["enabled"]));
+                    if (data.TryGetValue("error", out var scrollError) && scrollError != null) ScrollStatus.Text = scrollError.ToString();
+                    break;
                 case "screenshot":
                     if (data.TryGetValue("path", out var path) && path is string file)
                     {
@@ -310,6 +322,7 @@ public partial class MainWindow : Window
                 case "state":
                     // Confirm the mode before applying other settings, whose UI events may send messages.
                     if (data.TryGetValue("edge_switch", out var edgeSwitch)) SetEdgeSwitch(Convert.ToBoolean(edgeSwitch));
+                    if (data.TryGetValue("scroll_compatibility", out var scrollCompatibility)) SetScrollCompatibility(Convert.ToBoolean(scrollCompatibility));
                     if (data.TryGetValue("pc_edge", out var pcEdge)) SelectEdge(PcEdge, pcEdge?.ToString());
                     if (data.TryGetValue("phone_edge", out var phoneEdge)) SelectEdge(PhoneEdge, phoneEdge?.ToString());
                     if (data.TryGetValue("speed", out var speed)) SpeedSlider.Value = Convert.ToDouble(speed);
@@ -586,6 +599,9 @@ public partial class MainWindow : Window
         _engineReady = false;
         _edgeSwitchEnabled = null; _pendingEdgeSwitch = null;
         _modeTimer.Stop();
+        _scrollCompatibility = null; _scrollPending = false;
+        _scrollTimer.Stop();
+        RenderScrollCompatibility();
         RenderSwitchMode();
     }
     private void ModeSyncTimedOut()
@@ -595,6 +611,39 @@ public partial class MainWindow : Window
         RenderSwitchMode();
         SwitchModeStatus.Text = "切屏模式未确认，请重新选择。若仍无响应，请从托盘退出后重启。";
         // Query the actual mode without keeping the selectors locked.
+        if (_engineReady) Send(new { command = "get_state" });
+    }
+    private void SetScrollCompatibility(bool enabled)
+    {
+        _scrollTimer.Stop();
+        _scrollCompatibility = enabled; _scrollPending = false;
+        RenderScrollCompatibility();
+    }
+    private void RenderScrollCompatibility()
+    {
+        ScrollCompatibility.IsChecked = _scrollCompatibility;
+        ScrollCompatibility.IsEnabled = _engineReady && !_scrollPending;
+        ScrollStatus.Text = !_engineReady ? "控制服务尚未就绪，未确认滚轮设置。" :
+            _scrollPending ? "正在保存滚轮设置…" :
+            !_scrollCompatibility.HasValue ? "未确认滚轮设置，请重新选择。" :
+            _scrollCompatibility.Value ? "已启用：在指针附近模拟上下滑动，设置会自动保存。" :
+            "部分页面滚动很慢时开启，例如闲鱼的收藏、浏览历史和关注页面。";
+    }
+    private void ScrollCompatibilityClicked(object sender, RoutedEventArgs e)
+    {
+        if (!_engineReady || _scrollPending) { RenderScrollCompatibility(); return; }
+        bool enabled = ScrollCompatibility.IsChecked == true;
+        _scrollPending = true;
+        RenderScrollCompatibility();
+        _scrollTimer.Start();
+        if (!TrySend(new { command = "scroll_compatibility", enabled })) ScrollSyncTimedOut();
+    }
+    private void ScrollSyncTimedOut()
+    {
+        _scrollTimer.Stop();
+        _scrollCompatibility = null; _scrollPending = false;
+        RenderScrollCompatibility();
+        ScrollStatus.Text = "滚轮设置未确认，请重新选择。若仍无响应，请从托盘退出后重启。";
         if (_engineReady) Send(new { command = "get_state" });
     }
     private void SetEdgeControlsEnabled(bool enabled)

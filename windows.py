@@ -9,12 +9,13 @@ from hid_backend import HidBackend
 from hid_session import HidSession
 from clipboard_bridge import ClipboardBridge
 from video_frames import VideoFrames
+from scrolling import WheelSteps, TouchWheel, load_scroll_compatibility, save_scroll_compatibility
 from hotkeys import (KEYS, MODIFIERS, default_hotkeys, format_hotkey, load_edge_switch, load_hotkeys,
                      match_hotkey, normalize_hotkey_key, save_edge_switch, save_hotkeys)
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-APP_VERSION = '0.6.0'
+APP_VERSION = '0.6.1'
 
 u = c.windll.user32
 u.SetProcessDPIAware()
@@ -37,13 +38,22 @@ class CommandQueue:
                 self.items[-1]['dx'] += item['dx']
                 self.items[-1]['dy'] += item['dy']
                 self.items[-1]['queued_at'] = item.get('queued_at', time.monotonic())
+            elif (item is not None and item.get('type') == 'scroll' and self.items
+                  and self.items[-1] is not None and self.items[-1].get('type') == 'scroll'
+                  and self.items[-1]['token'] is item['token']
+                  and self.items[-1]['delta'] * item['delta'] > 0):
+                self.items[-1]['delta'] += item['delta']
             else:
                 if len(self.items) >= 256: raise queue.Full
                 self.items.append(item)
             self.ready.notify()
-    def get(self):
+    def get(self, timeout=None):
         with self.ready:
-            while not self.items: self.ready.wait()
+            deadline = None if timeout is None else time.monotonic() + timeout
+            while not self.items:
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0: raise queue.Empty
+                self.ready.wait(remaining)
             return self.items.popleft()
 
 class Mouse(c.Structure):
@@ -78,6 +88,8 @@ class App:
         self.hid_session = HidSession()
         self.sender_thread = None
         self.clipboard_bridge = None
+        self.scroll_compatibility = load_scroll_compatibility()
+        self.scroll_token = None
         self.video_frames = None
         self.capture_lock = threading.Lock()
         self.capture_token = None
@@ -145,6 +157,10 @@ class App:
             self.speed_value = self.speed.get()
             speed_label.configure(text=f'{self.speed_value:.1f}×')
         self.speed.trace_add('write', update_speed); update_speed()
+        self.scroll_compatibility_var = tk.BooleanVar(value=self.scroll_compatibility)
+        ttk.Checkbutton(f, text='滚轮模拟手指滑动（解决部分页面滚动很慢）',
+                        variable=self.scroll_compatibility_var,
+                        command=lambda: self.apply_scroll_compatibility(self.scroll_compatibility_var.get())).pack(anchor='w', pady=(4, 0))
         self.image_navigation = tk.BooleanVar(value=self.image_navigation_enabled)
         ttk.Checkbutton(f, text='左右方向键切图（控制手机时：← 上一张，→ 下一张）',
                         variable=self.image_navigation, command=self.change_image_navigation).pack(anchor='w', pady=(4, 0))
@@ -341,12 +357,39 @@ class App:
         if getattr(self, 'bridge_mode', False):
             self.emit_bridge({'type': 'state', 'pc_edge': self.pc_edge, 'phone_edge': self.phone_edge,
                               'speed': self.speed_value, 'image_navigation': self.image_navigation_enabled,
+                              'scroll_compatibility': self.scroll_compatibility,
                               'edge_switch': self.edge_switch_enabled, 'running': self.running, 'device': self.device.get()})
     def sync_tk_switch_mode(self):
         self.edge_switch.set(self.edge_switch_enabled)
         self.switch_mode.set('edge' if self.edge_switch_enabled else 'hotkey')
         for option in self.edge_options: option.configure(state='readonly' if self.edge_switch_enabled else 'disabled')
         for control, state in self.hotkey_controls: control.configure(state='disabled' if self.edge_switch_enabled else state)
+    def apply_scroll_compatibility(self, enabled):
+        error = None
+        try:
+            save_scroll_compatibility(enabled)
+            self.cancel_scroll()
+            self.scroll_compatibility = enabled
+        except (OSError, ValueError) as failure:
+            error = '保存滚轮设置失败：' + str(failure)
+        self.scroll_compatibility_var.set(self.scroll_compatibility)
+        self.status.set(error or ('滚轮已改为模拟手指滑动' if enabled else '滚轮已恢复系统滚动'))
+        if getattr(self, 'bridge_mode', False):
+            message = {'type': 'scroll_compatibility', 'enabled': self.scroll_compatibility}
+            if error: message['error'] = error
+            self.emit_bridge(message)
+        return error is None
+    def cancel_scroll(self):
+        token = getattr(self, 'scroll_token', None)
+        if token is not None: token.set()
+        self.scroll_token = None
+    def request_scroll(self, delta):
+        if not delta or not self.active or not self.running: return
+        if self.scroll_compatibility and (self.capture_token is not None
+                or self.drag_start is not None or self.image_navigation_pending is not None): return
+        if self.scroll_token is None: self.scroll_token = threading.Event()
+        self.send({'type': 'scroll', 'x': self.x, 'y': self.y, 'delta': delta,
+                   'token': self.scroll_token, 'compatibility': self.scroll_compatibility})
     def apply_edge_switch(self, enabled):
         try: save_edge_switch(enabled)
         except (OSError, ValueError) as error:
@@ -490,17 +533,37 @@ class App:
         touch_pressed = False
         touch_x = touch_y = 0
         touch_bridge = None
+        wheel_token = None
+        wheel_steps = WheelSteps()
+        wheel_touch = None
+        def tick_wheel():
+            if wheel_touch is not None and not wheel_touch.closed:
+                self.sender_pending_since = time.monotonic()
+                self.sender_pending_kind = 'scroll'
+                wheel_touch.tick()
+                self.sender_pending_since = None
+                self.sender_pending_kind = None
+                self.sender_progress_at = time.monotonic()
         try:
             while True:
-                item = out.get()
+                try: item = out.get(timeout=TouchWheel.INTERVAL if wheel_touch is not None and not wheel_touch.closed else None)
+                except queue.Empty:
+                    tick_wheel()
+                    continue
                 if item is None: break
                 kind = item['type']
+                if kind == 'scroll' and item['token'].is_set():
+                    tick_wheel()
+                    continue
                 if kind == 'move' and self.active and time.monotonic() - item.get('queued_at', time.monotonic()) > 0.8:
                     self.post_ui(lambda: self.lost(generation))
                     break
                 if kind in ('enter', 'move', 'down', 'up', 'key', 'scroll'):
                     self.sender_pending_since = time.monotonic()
                     self.sender_pending_kind = kind
+                if kind != 'scroll' and wheel_touch is not None:
+                    wheel_touch.close()
+                    wheel_touch = None
                 if kind == 'image_navigation':
                     self.run_image_navigation(item, generation, touch_pressed or bool(hid.buttons))
                 elif kind == 'move':
@@ -533,7 +596,22 @@ class App:
                     end_x, end_y = item['end']
                     self.actions.put_nowait({'type': 'touch_swipe', 'start': (start_x, start_y), 'end': (end_x, end_y)})
                 elif kind == 'back': self.actions.put_nowait({'type': 'android', 'code': 4})
-                elif kind == 'scroll': hid.mouse(hid.x, hid.y, self.pw, self.ph, wheel=1 if item['delta'] > 0 else -1)
+                elif kind == 'scroll':
+                    if item['token'] is not wheel_token:
+                        if wheel_touch is not None: wheel_touch.close()
+                        wheel_token = item['token']; wheel_steps = WheelSteps(); wheel_touch = None
+                    if item['compatibility']:
+                        bridge = self.clipboard_bridge
+                        if not touch_pressed and not hid.buttons:
+                            if bridge and not bridge.closed:
+                                if wheel_touch is None or wheel_touch.closed:
+                                    wheel_touch = TouchWheel(bridge.touch, item['x'], item['y'], self.pw, self.ph, wheel_token)
+                                wheel_touch.feed(item['delta'])
+                            else:
+                                self.post_ui(lambda: self.status.set('滚轮滑动通道未连接，请稍后重试或重新连接手机'))
+                    else:
+                        steps = wheel_steps.feed(item['delta'])
+                        if steps: hid.scroll(steps)
                 elif kind == 'key': hid.keyboard(item['vk'], item['down'])
                 elif kind == 'paste':
                     try:
@@ -559,11 +637,15 @@ class App:
                     self.sender_pending_since = None
                     self.sender_pending_kind = None
                     self.sender_progress_at = time.monotonic()
+                tick_wheel()
         except (OSError, ValueError):
             self.post_ui(lambda: self.lost(generation))
         finally:
             self.sender_pending_since = None
             self.sender_pending_kind = None
+            if wheel_touch is not None:
+                try: wheel_touch.close()
+                except (OSError, ValueError): pass
             if touch_pressed:
                 try: touch_bridge.touch(3, touch_x, touch_y, self.pw, self.ph)
                 except (OSError, ValueError): pass
@@ -706,6 +788,9 @@ class App:
         except Exception as error:
             self.status.set('电脑剪贴板写入失败：' + str(error))
     def send(self, item):
+        kind = item.get('type')
+        if kind in ('enter', 'hide') or (getattr(self, 'scroll_compatibility', False) and kind not in ('scroll', 'edge_probe')):
+            self.cancel_scroll()
         if self.running:
             if item.get('type') in ('down', 'touch_down', 'back', 'android', 'notifications', 'crop'):
                 self.cancel_image_navigation()
@@ -737,6 +822,7 @@ class App:
         self.root.update()
         self.status.set('已复制手机准备的文字到电脑')
     def disconnect(self, keep_hid=True):
+        self.cancel_scroll()
         self.generation += 1; self.connecting = False
         self.sender_pending_since = None
         self.sender_pending_kind = None
@@ -750,7 +836,13 @@ class App:
             threading.Thread(target=video.close, daemon=True).start()
         if self.clipboard_bridge:
             bridge, self.clipboard_bridge = self.clipboard_bridge, None
-            threading.Thread(target=bridge.close, daemon=True).start()
+            sender = self.sender_thread
+            def close_bridge(bridge=bridge, sender=sender):
+                # Let the sender cancel its finger before closing the socket.
+                # A stuck transport is still closed promptly to unblock sends.
+                if sender: sender.join(timeout=0.3)
+                bridge.close()
+            threading.Thread(target=close_bridge, daemon=True).start()
         with self.volume_lock: self.volume_held.clear()
         self.leave()
         self.remove_hooks()
@@ -932,6 +1024,7 @@ class App:
         if msg == 0x200 and self.active: return 1
         if self.active:
             if button:
+                if getattr(self, 'scroll_compatibility', False): self.cancel_scroll()
                 if button_down: self.phone_mouse_buttons.add(button)
                 else: self.phone_mouse_buttons.discard(button)
             if msg == 0x201:
@@ -948,7 +1041,7 @@ class App:
                 else: self.send({'type': 'up', 'x': self.x, 'y': self.y})
                 self.touch_drag = False
             elif msg == 0x204: self.send({'type': 'back', 'x': self.x, 'y': self.y})
-            elif msg == 0x20a: self.send({'type': 'scroll', 'x': self.x, 'y': self.y, 'delta': c.c_short(d.data >> 16).value})
+            elif msg == 0x20a: self.request_scroll(c.c_short(d.data >> 16).value)
             return 1
         return u.CallNextHookEx(None, code, msg, ptr)
     def raw_move(self, mx, my):
@@ -1093,6 +1186,7 @@ def run_bridge():
         elif name == 'get_state': app.bridge_get_state()
         elif name == 'get_hotkeys': app.emit_hotkeys()
         elif name == 'edge_switch': app.apply_edge_switch(message.get('enabled'))
+        elif name == 'scroll_compatibility': app.apply_scroll_compatibility(message.get('enabled'))
         elif name == 'hotkey_capture': app.set_hotkey_capture(message.get('enabled'), message.get('token'))
         elif name == 'set_hotkeys': app.apply_hotkeys({'phone': message.get('phone'), 'pc': message.get('pc')})
         elif name == 'reset_hotkeys': app.apply_hotkeys(default_hotkeys())
@@ -1119,7 +1213,8 @@ def run_bridge():
             app.post_ui(lambda message=message: command(message))
         app.post_ui(app.close)
     threading.Thread(target=read_commands, daemon=True).start()
-    emit({'type': 'ready', 'version': APP_VERSION, 'edge_switch': app.edge_switch_enabled})
+    emit({'type': 'ready', 'version': APP_VERSION, 'edge_switch': app.edge_switch_enabled,
+          'scroll_compatibility': app.scroll_compatibility})
     root.mainloop()
 
 if __name__ == '__main__':

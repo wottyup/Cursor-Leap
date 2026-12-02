@@ -416,7 +416,7 @@ class HotkeyTest(unittest.TestCase):
     def test_disconnect_during_drag_cleans_up_all_hooks(self):
         a = self.app
         a.image_navigation_pending = None; a.capture_lock = threading.Lock(); a.capture_token = None
-        a.video_frames = None; a.clipboard_bridge = None
+        a.clipboard_bridge = None
         a.serial = None; a.hid = None
         a.stop_actions = Mock(); a.actions = Mock(); a.out = Mock()
         a.enter(20, 30); self.mouse(0x201)

@@ -8,7 +8,6 @@ from collections import deque
 from hid_backend import HidBackend
 from hid_session import HidSession
 from clipboard_bridge import ClipboardBridge
-from video_frames import VideoFrames
 from scrolling import WheelSteps, TouchWheel, load_scroll_compatibility, save_scroll_compatibility
 from hotkeys import (KEYS, MODIFIERS, default_hotkeys, format_hotkey, load_edge_switch, load_hotkeys,
                      match_hotkey, normalize_hotkey_key, save_edge_switch, save_hotkeys)
@@ -90,7 +89,6 @@ class App:
         self.clipboard_bridge = None
         self.scroll_compatibility = load_scroll_compatibility()
         self.scroll_token = None
-        self.video_frames = None
         self.capture_lock = threading.Lock()
         self.capture_token = None
         self.capture_finished_at = 0
@@ -498,17 +496,6 @@ class App:
         method = '移动鼠标到电脑边缘' if self.edge_switch_enabled else '按 ' + format_hotkey(self.hotkeys['phone'])
         self.status.set('已连接，' + method + ' 进入手机')
         if getattr(self, 'bridge_mode', False): self.emit_bridge({'type': 'connection', 'connected': True, 'serial': serial})
-    def start_video_frames(self, adb, serial, generation):
-        video = VideoFrames(adb, serial)
-        try:
-            video.start()
-            self.post_ui(lambda: self.video_started(video, generation))
-        except Exception:
-            video.close()
-    def video_started(self, video, generation):
-        if generation != self.generation or not self.running:
-            threading.Thread(target=video.close, daemon=True).start(); return
-        self.video_frames = video
     def start_clipboard_bridge(self, adb, serial, generation):
         def received(value):
             self.post_ui(lambda: self.set_pc_clipboard(value) if generation == self.generation and self.running else None)
@@ -849,9 +836,6 @@ class App:
         self.image_navigation_keys.clear()
         with self.capture_lock:
             self.capture_token = None
-        if self.video_frames:
-            video, self.video_frames = self.video_frames, None
-            threading.Thread(target=video.close, daemon=True).start()
         if self.clipboard_bridge:
             bridge, self.clipboard_bridge = self.clipboard_bridge, None
             sender = self.sender_thread

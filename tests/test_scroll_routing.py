@@ -145,7 +145,7 @@ class ScrollRoutingTest(unittest.TestCase):
         a.scroll_compatibility = True
         a.generation = 1; a.image_navigation_keys = set(); a.shortcut_keys = set()
         a.capture_lock = threading.Lock(); a.volume_lock = threading.Lock(); a.volume_held = {}
-        a.video_frames = a.hid = None
+        a.hid = None
         a.stop_actions = threading.Event(); a.actions = queue.Queue()
         a.leave = lambda: setattr(a, 'active', False)
         a.remove_hooks = Mock()

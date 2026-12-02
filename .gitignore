@@ -67,3 +67,8 @@ Desktop.ini
 *.swp
 *.swo
 *~
+
+# Local development records and optional source launcher
+/DEVELOPMENT.md
+/HID_NOTES.md
+/start.bat

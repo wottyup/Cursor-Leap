@@ -67,7 +67,3 @@ Desktop.ini
 *.swp
 *.swo
 *~
-
-# Unused copies of assets/ icons. The desktop build links resources/a71e4c9b/.
-/desktop/Assets/phone-bridge-icon.png
-/desktop/Assets/phone-bridge.ico

@@ -18,6 +18,8 @@ WPF 主界面提供连接、控制设置和快捷键提示。两端边缘可独�
 
 构建电脑端可在项目目录运行 build-compact.ps1；需要 .NET SDK、.NET Framework 4.8 参考程序集、Python、PyInstaller、MinGW 和 Android platform-tools。
 
+构建前用 Python 3.10 或以上运行 `python -m pip install -r tools/requirements-icons.txt`。所有 Logo 均来自根目录的 `image_20261027_213414-imagetracerjs-v0.7.1-compact-contour-on.svg`；桌面和 Android 构建会自动生成各自所需的图标。也可手动运行 `python tools/generate_icons.py`。使用虚拟环境时，桌面构建可传入 `-p:CursorLeapPython=Python可执行文件路径`，Android Gradle 构建可传入 `-PcursorLeapPython=Python可执行文件路径`。
+
 电脑端的“手机指针速度”滑块可随时调整，默认 1 倍，向右移动可加快手机指针。
 使用 Android 系统鼠标指针；指针大小和颜色由手机系统设置决定。
 

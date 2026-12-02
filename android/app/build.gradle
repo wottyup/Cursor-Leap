@@ -1,8 +1,23 @@
 plugins { id 'com.android.application' }
 
+def repositoryRoot = rootProject.projectDir.parentFile
+def generatedIcons = new File(repositoryRoot, 'build/generated-icons/android')
+def generateIcons = tasks.register('generateIcons', Exec) {
+    inputs.files(
+        new File(repositoryRoot, 'image_20261027_213414-imagetracerjs-v0.7.1-compact-contour-on.svg'),
+        new File(repositoryRoot, 'tools/generate_icons.py'),
+        new File(repositoryRoot, 'tools/requirements-icons.txt')
+    )
+    outputs.dir(generatedIcons)
+    workingDir repositoryRoot
+    commandLine providers.gradleProperty('cursorLeapPython').getOrElse('python'),
+        new File(repositoryRoot, 'tools/generate_icons.py').absolutePath, '--platform', 'android'
+}
+
 android {
     namespace 'com.phonebridge'
     compileSdk 35
+    sourceSets.main.res.srcDir generatedIcons
     defaultConfig {
         applicationId 'com.phonebridge'
         minSdk 26
@@ -11,3 +26,5 @@ android {
         versionName '0.6.0'
     }
 }
+
+tasks.named('preBuild').configure { dependsOn generateIcons }

@@ -2,6 +2,8 @@
 
 使用 Windows 的鼠标和键盘控制通过 USB 或无线 ADB 连接的 Android 手机。通过 ADB 注册虚拟 HID 键鼠，无需手机无障碍服务。可分别设置电脑进入手机和手机返回电脑的边缘。
 
+<img src="docs/images/desktop-v0.6.2.png" alt="键鼠跨屏 v0.6.2 Windows 主界面" width="560">
+
 ## 启动
 
 1. 从系统托盘退出旧版，将新版完整解压到新的文件夹，再双击 dist/wotty-Cursor-Leap-lite-v0.6.2 目录中的“wotty-Cursor-Leap.exe”。启动器会检查 .NET Framework 4.8，缺少时询问并从微软下载安装；安装需要联网，可能需要管理员权限和重启。app 文件夹与安装脚本须保留在一起。界面会读取实际切屏模式后显示勾选；版本混用会提示重新解压。
